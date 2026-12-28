@@ -111,7 +111,8 @@
       } else if (result && result.status === "ok") {
         speed.textContent = (result.approximate ? "≈ " : "") + formatSpeed(result.speedBps);
         detail.textContent = formatBytes(result.bytes);
-        metric.title = "稳态测速 " + (result.durationMs / 1000).toFixed(1) + "s · 采样 " + formatBytes(result.bytes);
+        metric.title = "测 " + (result.rounds || 1) + " 轮取中位 · 采样 " + formatBytes(result.bytes) +
+          (result.spread ? " · 波动 " + result.spread + " 倍" : "");
         metric.append(speed, detail);
       } else if (result) {
         speed.className = "error";

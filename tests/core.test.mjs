@@ -56,14 +56,26 @@ assert.equal(migrated.action, "open-copy");
 assert.equal(migrated.selectedId, "hk.gh-proxy.org");
 assert.equal(A.normalizeSettings({ selected: ["cdn.gh-proxy.org", "hk.gh-proxy.org"], strategy: "order" }).selectedId, "cdn.gh-proxy.org");
 
-// Fixed-window steady-state probe parameters
-assert.equal(A.PROBE_WARMUP_MS, 250);
-assert.equal(A.PROBE_WINDOW_MS, 2000);
-assert.equal(A.PROBE_MAX_BYTES, 2 * 1024 * 1024);
-assert.equal(A.PROBE_MIN_BYTES, 4 * 1024);
-assert.equal(A.PROBE_TIMEOUT_MS, 9000);
-// Worst case: 5 sources x 9 s hard deadline = 45 s (vs 150 s originally).
-assert.ok(A.PROBE_TIMEOUT_MS * 5 <= 45000);
+// Adaptive multi-round steady-state probe parameters
+assert.equal(A.PROBE_WARMUP_MS, 200);
+assert.equal(A.PROBE_WINDOW_MS, 1200);
+assert.equal(A.PROBE_MAX_BYTES, 1024 * 1024);
+assert.equal(A.PROBE_MIN_BYTES, 16 * 1024);
+assert.equal(A.PROBE_ROUNDS_MAX, 3);
+assert.equal(A.PROBE_CONVERGE_RATIO, 1.6);
+assert.equal(A.PROBE_ROUND_TIMEOUT_MS, 4000);
+assert.equal(A.PROBE_TIMEOUT_MS, 7000);
+// Worst case: 5 sources x 7 s total budget = 35 s (vs 150 s originally).
+assert.ok(A.PROBE_TIMEOUT_MS * 5 <= 35000);
+
+// Median + convergence resist jitter/stalls
+const stable = A.summarizeRounds([1.0, 1.25, 1.4].map((x) => x * 1024 * 1024));
+assert.equal(stable.converged, true);
+assert.equal(stable.median, 1.25 * 1024 * 1024);
+const jittery = A.summarizeRounds([0.05, 1.2, 1.4].map((x) => x * 1024 * 1024));
+assert.equal(jittery.converged, false);
+assert.equal(jittery.median, 1.2 * 1024 * 1024);
+assert.equal(A.summarizeRounds([]), null);
 const r1 = A.probeRange(A.PROBE_RANGE_SPAN);
 assert.match(r1, /^bytes=(\d+)-(\d+)$/);
 const [s1, e1] = r1.slice(6).split("-").map(Number);

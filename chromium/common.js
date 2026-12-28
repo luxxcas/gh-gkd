@@ -16,14 +16,18 @@ var GHAccel = (() => {
   const PROBE_URL =
     "https://github.com/git-for-windows/git/releases/download/" +
     "v2.50.0.windows.1/PortableGit-2.50.0-64-bit.7z.exe";
-  // Fixed-window steady-state sampling: equal 2 s window per source after a 0.25 s
-  // warm-up (TCP slow start / proxy connect), 2 MB cap so fast links save traffic,
-  // 9 s hard deadline so a dead source cannot stall the whole test.
-  const PROBE_WARMUP_MS = 250;
-  const PROBE_WINDOW_MS = 2000;
-  const PROBE_MAX_BYTES = 2 * 1024 * 1024;
-  const PROBE_MIN_BYTES = 4 * 1024;
-  const PROBE_TIMEOUT_MS = 9000;
+  // Adaptive multi-round steady-state sampling: each source runs up to 3 short
+  // 1.2 s windows on fresh random Range offsets, stopping early once consecutive
+  // readings converge (max/min <= 1.6). Median of rounds resists bursts/stalls,
+  // a 7 s per-source budget caps total time and 1 MB/round cap saves traffic.
+  const PROBE_WARMUP_MS = 200;
+  const PROBE_WINDOW_MS = 1200;
+  const PROBE_MAX_BYTES = 1024 * 1024;
+  const PROBE_MIN_BYTES = 16 * 1024;
+  const PROBE_ROUNDS_MAX = 3;
+  const PROBE_CONVERGE_RATIO = 1.6;
+  const PROBE_ROUND_TIMEOUT_MS = 4000;
+  const PROBE_TIMEOUT_MS = 7000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
   // Random offsets in a wide spread prevent proxy caches from serving a hot slice.
@@ -122,6 +126,17 @@ var GHAccel = (() => {
       selectedId,
       sources,
       sortMode: raw.sortMode === "speed" ? "speed" : "manual"
+    };
+  }
+
+  /** Robust median + convergence check for independent short measurement rounds. */
+  function summarizeRounds(speeds) {
+    if (!speeds || !speeds.length) return null;
+    const sorted = speeds.slice().sort((a, b) => a - b);
+    return {
+      median: sorted[Math.floor(sorted.length / 2)],
+      spread: sorted[sorted.length - 1] / Math.max(1, sorted[0]),
+      converged: sorted.length >= 2 && sorted[sorted.length - 1] / Math.max(1, sorted[0]) <= PROBE_CONVERGE_RATIO
     };
   }
 
@@ -227,9 +242,13 @@ var GHAccel = (() => {
     PROBE_WINDOW_MS,
     PROBE_MAX_BYTES,
     PROBE_MIN_BYTES,
+    PROBE_ROUNDS_MAX,
+    PROBE_CONVERGE_RATIO,
+    PROBE_ROUND_TIMEOUT_MS,
     PROBE_TIMEOUT_MS,
     PROBE_RANGE_SPAN,
     probeRange,
+    summarizeRounds,
     defaultSettings,
     normalizeSource,
     normalizeSettings,

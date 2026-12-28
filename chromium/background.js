@@ -8,9 +8,12 @@ const {
   PROBE_WINDOW_MS,
   PROBE_MAX_BYTES,
   PROBE_MIN_BYTES,
+  PROBE_ROUNDS_MAX,
+  PROBE_ROUND_TIMEOUT_MS,
   PROBE_TIMEOUT_MS,
   PROBE_RANGE_SPAN,
   probeRange,
+  summarizeRounds,
   defaultSettings,
   normalizeSettings,
   normalizeSource,
@@ -95,16 +98,13 @@ function errorText(err) {
   return err && err.name === "AbortError" ? "超时" : (err && err.message) || "连接失败";
 }
 
-/** Fixed-window steady-state throughput: equal 2 s window, 2 MB cap, 6 s deadline. */
-async function measureSource(source) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-  try {
+  /** One short steady-state round on a fresh random Range. */
+  async function measureRound(source, signal) {
     const response = await fetch(source.prefix + PROBE_URL, {
       method: "GET",
       headers: { Range: probeRange(PROBE_RANGE_SPAN) },
       cache: "no-store",
-      signal: controller.signal
+      signal
     });
     if (response.status !== 206 && !response.ok) throw new Error("HTTP " + response.status);
     if (!response.body) throw new Error("无响应数据流");
@@ -125,9 +125,7 @@ async function measureSource(source) {
         endedAt = now;
         if (warmupDoneAt === null) {
           warmupBytes += value.byteLength;
-          if (now - firstAt >= PROBE_WARMUP_MS || warmupBytes >= 256 * 1024) {
-            warmupDoneAt = now;
-          }
+          if (now - firstAt >= PROBE_WARMUP_MS || warmupBytes >= 128 * 1024) warmupDoneAt = now;
           continue;
         }
         if (now - warmupDoneAt >= PROBE_WINDOW_MS && measuredBytes >= PROBE_MIN_BYTES) {
@@ -146,35 +144,51 @@ async function measureSource(source) {
     } finally {
       try { reader.releaseLock(); } catch (_) {}
     }
-    // A slow-but-working link may hit the deadline mid-window: still report its speed.
     if (warmupDoneAt !== null && measuredBytes >= PROBE_MIN_BYTES) {
       const elapsedMs = Math.max(1, endedAt - warmupDoneAt);
-      return {
-        status: "ok",
-        speedBps: (measuredBytes / elapsedMs) * 1000,
-        bytes: measuredBytes,
-        durationMs: Math.round(elapsedMs)
-      };
+      return { speedBps: (measuredBytes / elapsedMs) * 1000, bytes: measuredBytes, durationMs: Math.round(elapsedMs) };
     }
     if (firstAt !== null && warmupBytes + measuredBytes >= PROBE_MIN_BYTES) {
       const end = readError && readError.name === "AbortError" ? performance.now() : endedAt;
       const elapsedMs = Math.max(1, end - firstAt);
       const bytes = warmupBytes + measuredBytes;
-      return {
-        status: "ok",
-        speedBps: (bytes / elapsedMs) * 1000,
-        bytes,
-        durationMs: Math.round(elapsedMs),
-        approximate: true
-      };
+      return { speedBps: (bytes / elapsedMs) * 1000, bytes, durationMs: Math.round(elapsedMs) };
     }
-    throw readError || (controller.signal.aborted ? new Error("超时") : new Error("样本不足"));
-  } catch (err) {
-    return { status: "error", error: errorText(err) };
-  } finally {
-    clearTimeout(timer);
+    throw readError || new Error("样本不足");
   }
-}
+
+  /** Serial short rounds with early convergence; median resists jitter and stalls. */
+  async function measureSource(source) {
+    const budgetEnd = performance.now() + PROBE_TIMEOUT_MS;
+    const rounds = [];
+    let lastError = null;
+    for (let i = 0; i < PROBE_ROUNDS_MAX; i++) {
+      const remaining = budgetEnd - performance.now();
+      if (remaining <= 500) break;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(PROBE_ROUND_TIMEOUT_MS, remaining));
+      try {
+        rounds.push(await measureRound(source, controller.signal));
+        const summary = summarizeRounds(rounds.map((r) => r.speedBps));
+        if (summary && summary.converged) break;
+      } catch (err) {
+        lastError = err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    const summary = summarizeRounds(rounds.map((r) => r.speedBps));
+    if (!summary) return { status: "error", error: errorText(lastError) };
+    return {
+      status: "ok",
+      speedBps: summary.median,
+      bytes: rounds.reduce((sum, r) => sum + r.bytes, 0),
+      durationMs: Math.round(rounds.reduce((sum, r) => sum + r.durationMs, 0)),
+      rounds: rounds.length,
+      spread: Number(summary.spread.toFixed(2)),
+      approximate: rounds.length === 1
+    };
+  }
 
 async function runSpeedTest() {
   if (testing) return { running: true };

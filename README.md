@@ -7,9 +7,7 @@
 - **三种点击方式**（默认「加速下载 + 复制链接」）：加速下载 + 复制链接／仅加速下载／仅复制链接。按住 Ctrl / Shift / Alt 点击保持原始直链。
 - **加速源单选**：内置 `hk` / `cdn` / `edgeone` / `v4` / `gh-proxy.org` 五个官方节点，链接格式为 `https://<源域名>/<完整 GitHub 原始链接>`。可添加自定义 `https://` 前缀代理、删除任意源（含内置）、一键「恢复内置」。
 - **两种排序**：拖动 ⋮⋮ 手动排序，或切「测速排序」按最新测速查看排名。
-- **两档手动测速**：
-  - **轻量测速**（默认）：每源只请求约 1 KB，合计约 5 KB，按延迟（响应速度）自动优选，几乎不耗流量。
-  - **吞吐测速**：每源串行取 2 × 1 MB 随机片段，合计约 10 MB，按实际下载速度自动优选；串行避免多个源互相抢带宽。
+- **手动测速自动优选**：点「测速优选」后按实际下载速度从快到慢排序并自动勾选最快源；每源串行取 2 × 1 MB 随机片段（每轮 15 秒超时），避免多个源互相抢带宽。
 - **右键菜单**：右键 GitHub 链接选「复制 GitHub 加速链接」。
 
 识别范围：Release 附件、源码 ZIP / TAR.GZ、`codeload.github.com`、Release 资源直链（`objects.githubusercontent.com`）、带下载属性的 raw 文件与 Gist 下载。普通网页浏览、`git clone` / `git push` 不受影响。
@@ -17,7 +15,7 @@
 ## 安装
 
 ### Firefox
-下载 `ggkd-2.1.0-beta1-firefox.xpi`：
+下载 `ggkd-2.1.0-beta2-firefox.xpi`：
 1. 地址栏输入 `about:addons` → 右上角齿轮 →「从文件安装附加组件」，选择 `.xpi`。
 2. 正式版若提示未签名，可在 `about:config` 将 `xpinstall.signatures.required` 设为 `false`，或用 Firefox 开发版；也可在 `about:debugging#/runtime/this-firefox` 临时载入 `manifest.json`（重启后需重新载入）。
 
@@ -25,7 +23,7 @@
 推荐使用**解压目录** `chromium/`（包含 `manifest.json` 等文件）：
 1. 地址栏输入 `chrome://extensions`（Edge 为 `edge://extensions`）。
 2. 打开右上角「开发者模式」→「加载已解压的扩展程序」→ 选择 `chromium/` 目录。
-3. 也可下载自签名 `ggkd-2.1.0-beta1-chromium.crx` 测试；Chrome 正式版对非商店签名的 `.crx` 有安装限制，若被拦截请用上一步的解压目录方式。
+3. 也可下载自签名 `ggkd-2.1.0-beta2-chromium.crx` 测试；Chrome 正式版对非商店签名的 `.crx` 有安装限制，若被拦截请用上一步的解压目录方式。
 
 > 稳定版 Chrome 对商店外扩展有安装提示；个人测试用「加载已解压的扩展程序」最稳妥，长期分发需要上架 Chrome Web Store 或企业策略部署。
 

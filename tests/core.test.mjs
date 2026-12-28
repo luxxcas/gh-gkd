@@ -57,47 +57,34 @@ assert.equal(migrated.selectedId, "hk.gh-proxy.org");
 assert.equal(A.normalizeSettings({ selected: ["cdn.gh-proxy.org", "hk.gh-proxy.org"], strategy: "order" }).selectedId, "cdn.gh-proxy.org");
 
 // Probe ranges
-assert.equal(A.PROBE_LIGHT_BYTES, 1024);
 assert.equal(A.PROBE_ROUNDS, 2);
-const r1 = A.probeRange(A.PROBE_LIGHT_BYTES);
+assert.equal(A.PROBE_TIMEOUT_MS, 15000);
+const r1 = A.probeRange(A.PROBE_SAMPLE_TARGET);
 assert.match(r1, /^bytes=(\d+)-(\d+)$/);
 const [s1, e1] = r1.slice(6).split("-").map(Number);
-assert.equal(e1 - s1 + 1, 1024);
+assert.equal(e1 - s1 + 1, A.PROBE_SAMPLE_TARGET);
 assert.ok(s1 >= 1024 * 1024);
 
-// Sorting and auto-pick (throughput mode ranks by speed desc)
+// Sorting and auto-pick (speed desc)
 const sources = [
   { id: "a.example.com", prefix: "https://a.example.com/", note: "", builtin: false },
   { id: "b.example.com", prefix: "https://b.example.com/", note: "", builtin: false },
   { id: "c.example.com", prefix: "https://c.example.com/", note: "", builtin: false }
 ];
 const results = {
-  "a.example.com": { status: "ok", mode: "throughput", speedBps: 1 * 1024 * 1024, latencyMs: 100 },
-  "b.example.com": { status: "error", mode: "throughput", error: "超时" },
-  "c.example.com": { status: "ok", mode: "throughput", speedBps: 3 * 1024 * 1024, latencyMs: 300 }
+  "a.example.com": { status: "ok", speedBps: 1 * 1024 * 1024 },
+  "b.example.com": { status: "error", error: "超时" },
+  "c.example.com": { status: "ok", speedBps: 3 * 1024 * 1024 }
 };
-const st = { mode: "throughput", results };
+const st = { results };
 assert.deepEqual(A.sortSources(sources, st, "manual").map((s) => s.id), ["a.example.com", "b.example.com", "c.example.com"]);
 assert.deepEqual(A.sortSources(sources, st, "speed").map((s) => s.id), ["c.example.com", "a.example.com", "b.example.com"]);
 assert.equal(A.pickBestSource(sources, st), "c.example.com");
 assert.equal(A.pickBestSource(sources, { results: { "b.example.com": results["b.example.com"] } }), null);
 
-// Light mode ranks by latency asc and does not require speedBps
-const light = {
-  mode: "light",
-  results: {
-    "a.example.com": { status: "ok", mode: "light", latencyMs: 300 },
-    "b.example.com": { status: "error", mode: "light", error: "超时" },
-    "c.example.com": { status: "ok", mode: "light", latencyMs: 120 }
-  }
-};
-assert.deepEqual(A.sortSources(sources, light, "speed").map((s) => s.id), ["c.example.com", "a.example.com", "b.example.com"]);
-assert.equal(A.pickBestSource(sources, light), "c.example.com");
-
 // Formatting
 assert.equal(A.formatSpeed(6.41 * 1024 * 1024), "6.41 MB/s");
 assert.equal(A.formatSpeed(750 * 1024), "750 KB/s");
-assert.equal(A.formatLatency(226.4), "226 ms");
 assert.equal(A.fileNameFromUrl(original + "?token=abc"), "app.zip");
 
 console.log("core tests passed");

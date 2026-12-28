@@ -6,7 +6,6 @@
     defaultSettings,
     sortSources,
     formatSpeed,
-    formatLatency,
     formatTime,
     fileNameFromUrl
   } = GHAccel;
@@ -42,13 +41,9 @@
     $("sort-mode").disabled = !settings.enabled;
     $("add-toggle").disabled = !settings.enabled;
     $("speedtest-btn").disabled = !settings.enabled || state.testing;
-    $("speedtest-full-btn").disabled = !settings.enabled || state.testing;
-    $("speedtest-btn").textContent = state.testing ? "测速中…" : "轻量测速";
-    $("speedtest-full-btn").textContent = state.testing ? "测速中…" : "吞吐测速";
+    $("speedtest-btn").textContent = state.testing ? "测速中…" : "测速优选";
     $("summary").textContent = !settings.enabled ? "已暂停" : "当前源：" + settings.selectedId;
-    const st = state.speedtest;
-    $("measured-at").textContent = "测速：" + formatTime(st && st.measuredAt) +
-      (st && st.mode === "throughput" ? "（吞吐）" : st && st.mode === "light" ? "（轻量）" : "");
+    $("measured-at").textContent = "测速时间：" + formatTime(state.speedtest && state.speedtest.measuredAt);
   }
 
   function renderSources() {
@@ -92,12 +87,9 @@
       metric.className = "source-metric";
       const speed = document.createElement("strong");
       const detail = document.createElement("span");
-      if (result && result.status === "ok" && result.mode === "light") {
-        speed.textContent = formatLatency(result.latencyMs);
-        detail.textContent = "延迟";
-      } else if (result && result.status === "ok") {
+      if (result && result.status === "ok") {
         speed.textContent = formatSpeed(result.speedBps);
-        detail.textContent = formatLatency(result.latencyMs) + " · " + (result.durationMs / 1000).toFixed(1) + "s";
+        detail.textContent = (result.durationMs / 1000).toFixed(1) + "s";
       } else if (result) {
         speed.className = "error";
         speed.textContent = "失败";
@@ -253,27 +245,24 @@
       list.querySelectorAll(".dragging,.drag-over").forEach((n) => n.classList.remove("dragging", "drag-over"));
     });
 
-    async function runTest(mode) {
+    async function runTest() {
       if (state.testing) return;
       state.testing = true;
       setStatus("测速中，串行检测各源…");
       renderSummary();
-      const res = await send({ type: "RUN_SPEEDTEST", mode });
+      const res = await send({ type: "RUN_SPEEDTEST" });
       state.testing = false;
       if (res && res.speedtest) {
         const winner = res.settings && res.settings.selectedId;
         const record = winner && res.speedtest.results[winner];
-        const metric = record && record.status === "ok"
-          ? (record.mode === "light" ? formatLatency(record.latencyMs) : formatSpeed(record.speedBps))
-          : null;
+        const metric = record && record.status === "ok" ? formatSpeed(record.speedBps) : null;
         setStatus(metric ? "已优选 " + winner + "（" + metric + "）" : "无可用源，请检查网络", !metric);
       } else {
         setStatus("测速失败，请重试", true);
       }
       await load();
     }
-    $("speedtest-btn").addEventListener("click", () => runTest("light"));
-    $("speedtest-full-btn").addEventListener("click", () => runTest("throughput"));
+    $("speedtest-btn").addEventListener("click", runTest);
     $("restore-btn").addEventListener("click", async () => {
       const res = await send({ type: "RESTORE_BUILTINS" });
       setStatus(res && res.ok ? "已恢复内置" : "操作失败", !(res && res.ok));

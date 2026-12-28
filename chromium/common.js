@@ -16,10 +16,9 @@ var GHAccel = (() => {
   const PROBE_URL =
     "https://github.com/git-for-windows/git/releases/download/" +
     "v2.50.0.windows.1/PortableGit-2.50.0-64-bit.7z.exe";
-  const PROBE_LIGHT_BYTES = 1024;
   const PROBE_SAMPLE_TARGET = 1024 * 1024;
   const PROBE_ROUNDS = 2;
-  const PROBE_TIMEOUT_MS = 12000;
+  const PROBE_TIMEOUT_MS = 15000;
 
   // Random offsets prevent proxy caches from serving the same cached slice to every source.
   function probeRange(bytes) {
@@ -121,13 +120,10 @@ var GHAccel = (() => {
   }
 
   function isUsable(result) {
-    return !!(
-      result && result.status === "ok" &&
-      ((result.mode === "light" && isFinite(result.latencyMs)) || result.speedBps > 0)
-    );
+    return !!(result && result.status === "ok" && result.speedBps > 0);
   }
 
-  /** Rank by the metric of the actual test: throughput desc, or latency asc. */
+  /** Rank by measured throughput (desc). */
   function rankSources(sources, speedtest) {
     const results = (speedtest && speedtest.results) || {};
     return sources.slice().sort((a, b) => {
@@ -135,10 +131,7 @@ var GHAccel = (() => {
       const rb = results[b.id];
       const okA = isUsable(ra);
       const okB = isUsable(rb);
-      if (okA && okB) {
-        if (ra.mode === "light" || rb.mode === "light") return ra.latencyMs - rb.latencyMs;
-        return rb.speedBps - ra.speedBps;
-      }
+      if (okA && okB) return rb.speedBps - ra.speedBps;
       return okA ? -1 : okB ? 1 : 0;
     });
   }
@@ -195,10 +188,6 @@ var GHAccel = (() => {
       : (bps / 1024).toFixed(0) + " KB/s";
   }
 
-  function formatLatency(ms) {
-    return ms === null || ms === undefined || !isFinite(ms) ? "--" : Math.round(ms) + " ms";
-  }
-
   function formatTime(iso) {
     if (!iso) return "尚未测速";
     const d = new Date(iso);
@@ -221,7 +210,6 @@ var GHAccel = (() => {
     BUILTIN_SOURCES,
     ACTIONS,
     PROBE_URL,
-    PROBE_LIGHT_BYTES,
     PROBE_SAMPLE_TARGET,
     PROBE_ROUNDS,
     PROBE_TIMEOUT_MS,
@@ -235,7 +223,6 @@ var GHAccel = (() => {
     detectGithubDownload,
     buildAcceleratedUrl,
     formatSpeed,
-    formatLatency,
     formatTime,
     fileNameFromUrl
   };

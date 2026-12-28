@@ -5,7 +5,6 @@
   const {
     BUILTIN_SOURCES,
     PROBE_URL,
-    PROBE_LIGHT_BYTES,
     PROBE_SAMPLE_TARGET,
     PROBE_ROUNDS,
     PROBE_TIMEOUT_MS,
@@ -88,12 +87,12 @@
     return err && err.name === "AbortError" ? "超时" : (err && err.message) || "连接失败";
   }
 
-  /** Read a Range slice and stop as soon as the sample target is reached. */
-  async function readSlice(source, bytes, signal) {
+  /** Read one random Range slice and stop as soon as the sample target is reached. */
+  async function readSlice(source, signal) {
     const start = performance.now();
     const response = await fetch(source.prefix + PROBE_URL, {
       method: "GET",
-      headers: { Range: probeRange(bytes) },
+      headers: { Range: probeRange(PROBE_SAMPLE_TARGET) },
       cache: "no-store",
       signal
     });
@@ -103,85 +102,72 @@
     const reader = response.body.getReader();
     let firstAt = null;
     let total = 0;
+    let readError = null;
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         if (firstAt === null) firstAt = performance.now();
         total += value.byteLength;
-        if (total >= bytes) {
+        if (total >= PROBE_SAMPLE_TARGET) {
           await reader.cancel();
           break;
         }
       }
+    } catch (err) {
+      readError = err;
     } finally {
       try { reader.releaseLock(); } catch (_) {}
     }
+    // Under a slow link a partial sample still gives a usable speed estimate.
+    if (total < 256 * 1024) throw readError || new Error("样本不足");
     const end = performance.now();
+    const transferMs = Math.max(1, end - (firstAt === null ? start : firstAt));
     return {
       bytes: total,
-      latencyMs: (firstAt === null ? start : firstAt) - start,
       durationMs: end - start,
-      speedBps: (total / Math.max(1, end - (firstAt === null ? start : firstAt))) * 1000
+      speedBps: (total / transferMs) * 1000
     };
   }
 
-  /** Sources run serially so they do not compete for bandwidth during measurement. */
-  async function measureSource(source, mode) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-    try {
-      if (mode === "light") {
-        const r = await readSlice(source, PROBE_LIGHT_BYTES, controller.signal);
-        if (!r.bytes) throw new Error("无有效数据");
-        return {
-          status: "ok",
-          mode: "light",
-          latencyMs: r.latencyMs,
-          durationMs: r.durationMs,
-          bytes: r.bytes
-        };
+  /** Sources and rounds run serially so they do not compete for bandwidth. */
+  async function measureSource(source) {
+    const rounds = [];
+    let lastError = null;
+    for (let i = 0; i < PROBE_ROUNDS; i++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+      try {
+        rounds.push(await readSlice(source, controller.signal));
+      } catch (err) {
+        lastError = err;
+      } finally {
+        clearTimeout(timer);
       }
-      const rounds = [];
-      for (let i = 0; i < PROBE_ROUNDS; i++) {
-        try {
-          const r = await readSlice(source, PROBE_SAMPLE_TARGET, controller.signal);
-          if (r.bytes >= 512 * 1024) rounds.push(r);
-        } catch (err) {
-          if (controller.signal.aborted) throw err;
-        }
-      }
-      if (!rounds.length) throw new Error("样本不足");
-      rounds.sort((a, b) => a.speedBps - b.speedBps);
-      const median = rounds[Math.floor(rounds.length / 2)];
-      return {
-        status: "ok",
-        mode: "throughput",
-        speedBps: median.speedBps,
-        latencyMs: rounds.reduce((sum, r) => sum + r.latencyMs, 0) / rounds.length,
-        durationMs: rounds.reduce((sum, r) => sum + r.durationMs, 0),
-        bytes: median.bytes,
-        rounds: rounds.length
-      };
-    } catch (err) {
-      return { status: "error", mode, error: errorText(err) };
-    } finally {
-      clearTimeout(timer);
     }
+    if (!rounds.length) return { status: "error", error: errorText(lastError) };
+    rounds.sort((a, b) => a.speedBps - b.speedBps);
+    const median = rounds[Math.floor(rounds.length / 2)];
+    return {
+      status: "ok",
+      speedBps: median.speedBps,
+      durationMs: Math.round(rounds.reduce((sum, r) => sum + r.durationMs, 0)),
+      bytes: median.bytes,
+      rounds: rounds.length
+    };
   }
 
-  async function runSpeedTest(mode) {
+  async function runSpeedTest() {
     if (testing) return { running: true };
     testing = true;
-    const testMode = mode === "throughput" ? "throughput" : "light";
     await setBadge("…");
     const state = await getState();
     try {
       const results = {};
       for (const source of state.settings.sources) {
-        results[source.id] = await measureSource(source, testMode);
+        results[source.id] = await measureSource(source);
       }
-      const speedtest = { mode: testMode, results, measuredAt: new Date().toISOString(), probeUrl: PROBE_URL };
+      const speedtest = { results, measuredAt: new Date().toISOString(), probeUrl: PROBE_URL };
       await browser.storage.local.set({ speedtest });
       const bestId = pickBestSource(state.settings.sources, speedtest);
       const settings = bestId
@@ -266,7 +252,7 @@
         };
       }
       case "RUN_SPEEDTEST":
-        return runSpeedTest(message.mode);
+        return runSpeedTest();
       case "NOTIFY_CONVERTED":
         await pushHistory({
           originalUrl: message.originalUrl,

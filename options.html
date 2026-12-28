@@ -43,11 +43,12 @@
       </div>
 
       <form id="add-form" class="add-form" hidden>
-        <input id="source-input" type="text" placeholder="域名或 https:// 前缀" autocomplete="off">
+        <input id="source-input" type="text" placeholder="示例：https://my-proxy.example.com/ 或 my-proxy.example.com" autocomplete="off">
         <div class="add-row">
-          <input id="note-input" type="text" placeholder="备注（可选）" maxlength="40" autocomplete="off">
+          <input id="note-input" type="text" placeholder="备注（可选），如：备用节点" maxlength="40" autocomplete="off">
           <button type="submit" class="primary mini-btn">添加</button>
         </div>
+        <p class="muted small hint-line">只需填域名，插件会自动拼成「域名 + GitHub 原链接」</p>
         <p id="source-error" class="error-text"></p>
       </form>
 
@@ -59,7 +60,7 @@
         <button id="speedtest-btn" class="primary" type="button">测速优选</button>
         <button id="restore-btn" type="button">恢复内置</button>
       </div>
-      <p class="muted small hint-line">逐个多测几轮，自动用最快的源 · 一般十几秒，流量不大</p>
+      <p class="muted small hint-line">逐个多测几轮，自动用最快的源 · 约 20 秒，流量不大</p>
     </section>
 
     <section class="card">

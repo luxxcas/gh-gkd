@@ -2,21 +2,22 @@
 (() => {
   "use strict";
 
-  const { defaultSettings, detectGithubDownload, buildAcceleratedUrl } = GHAccel;
+  const { defaultSettings, normalizeSettings, detectGithubDownload, buildAcceleratedUrl } = GHAccel;
   let settings = defaultSettings();
   let toastHost = null;
   let toastTimer = null;
 
+  // Read storage directly instead of messaging the background in every open tab.
   async function loadSettings() {
     try {
-      const value = await browser.runtime.sendMessage({ type: "GET_SETTINGS" });
-      if (value && Array.isArray(value.sources)) settings = value;
+      const { settings: saved } = await browser.storage.local.get({ settings: defaultSettings() });
+      if (saved && Array.isArray(saved.sources)) settings = normalizeSettings(saved);
     } catch (_) {}
   }
 
-  browser.runtime.onMessage.addListener((message) => {
-    if (message && message.type === "SETTINGS_CHANGED" && message.settings) {
-      settings = message.settings;
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.settings && changes.settings.newValue) {
+      settings = normalizeSettings(changes.settings.newValue);
     }
   });
   loadSettings();
@@ -76,7 +77,7 @@
       retry.className = "retry";
       retry.textContent = "重试复制";
       retry.addEventListener("click", () => {
-        if (legacyCopy(retryUrl)) showToast(sourceId, { title: "已复制加速链接", detail: "可粘贴到第三方下载器" });
+        if (legacyCopy(retryUrl)) showToast(sourceId, { title: "已复制链接", detail: "可粘贴到第三方下载器" });
       });
       content.appendChild(retry);
     }
@@ -106,6 +107,7 @@
 
     const action = settings.action;
     const sourceId = settings.selectedId;
+    const isDirect = !!(settings.sources.find((s) => s.id === sourceId) || {}).direct;
     // Prevent page scripts from overriding our choice; only "copy" cancels navigation.
     event.stopImmediatePropagation();
     if (action === "copy") {
@@ -130,16 +132,18 @@
       : Promise.resolve(true);
 
     copied.then((ok) => {
+      const doneTitle = isDirect ? "已按原直链下载" : "已加速下载";
+      const copyTitle = isDirect ? "已复制原直链" : "已复制加速链接";
       if (action === "copy") {
         showToast(sourceId, ok
-          ? { title: "已复制加速链接", detail: "可粘贴到第三方下载器" }
+          ? { title: copyTitle, detail: "可粘贴到第三方下载器" }
           : { title: "复制失败", detail: "请从工具栏手动复制", retry: true }, acceleratedUrl);
       } else if (action === "open-copy") {
         showToast(sourceId, ok
-          ? { title: "已加速下载", detail: "链接已复制到剪贴板" }
-          : { title: "已加速下载", detail: "复制失败，可在工具栏复制", retry: true }, acceleratedUrl);
+          ? { title: doneTitle, detail: "链接已复制到剪贴板" }
+          : { title: doneTitle, detail: "复制失败，可在工具栏复制", retry: true }, acceleratedUrl);
       } else {
-        showToast(sourceId, { title: "已加速下载", detail: "" });
+        showToast(sourceId, { title: doneTitle, detail: "" });
       }
       browser.runtime.sendMessage(
         ok

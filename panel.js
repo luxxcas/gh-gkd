@@ -22,10 +22,20 @@
   };
 
   async function load() {
-    const { testingId, testingDone } = state;
     const next = await send({ type: "GET_STATE" });
-    if (next) state = { ...next, testingId, testingDone };
+    if (!next) return;
+    const st = next.speedtest;
+    const running = !!(st && st.running);
+    state = {
+      ...next,
+      testing: running || !!next.testing,
+      testingId: running ? st.currentId || null : null,
+      testingDone: new Set(Object.keys((st && st.results) || {}))
+    };
     render();
+    if (running && st.index) {
+      setStatus("测速中 " + st.index + "/" + st.total + " · " + st.currentId);
+    }
   }
 
   async function update(patch) {
@@ -320,22 +330,6 @@
       await commitOrder(ids, id);
     });
 
-    browser.runtime.onMessage.addListener((msg) => {
-      if (!msg) return;
-      if (msg.type === "SPEEDTEST_PROGRESS") {
-        state.testing = true;
-        state.testingId = msg.id;
-        setStatus("测速中 " + msg.index + "/" + msg.total + " · " + msg.id);
-        renderSources();
-      } else if (msg.type === "SPEEDTEST_RESULT") {
-        if (!state.speedtest) state.speedtest = { results: {}, measuredAt: null };
-        if (!state.speedtest.results) state.speedtest.results = {};
-        state.speedtest.results[msg.id] = msg.result;
-        state.testingDone.add(msg.id);
-        renderSources();
-      }
-    });
-
     async function runTest() {
       if (state.testing) return;
       state.testing = true;
@@ -345,21 +339,18 @@
       renderSummary();
       renderSources();
       const res = await send({ type: "RUN_SPEEDTEST" });
-      state.testing = false;
-      state.testingId = null;
-      state.testingDone = new Set();
-      if (res && res.speedtest) {
+      if (res && res.speedtest && !res.running) {
         const winner = res.settings && res.settings.selectedId;
         const record = winner && res.speedtest.results[winner];
         const metric = record && record.status === "ok" ? formatSpeed(record.speedBps) : null;
+        await load();
         setStatus(
           metric ? "已优选 " + winner + "（" + metric + "）" : "全部超时 · 可检查代理分流或稍后重试",
           !metric
         );
       } else {
-        setStatus("测速失败，请重试", true);
+        await load();
       }
-      await load();
     }
     $("speedtest-btn").addEventListener("click", runTest);
     $("restore-btn").addEventListener("click", async () => {
@@ -368,7 +359,14 @@
     });
     $("clear-btn").addEventListener("click", () => send({ type: "CLEAR_HISTORY" }));
 
-    browser.storage.onChanged.addListener(() => load());
+    browser.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      if (changes.history) {
+        state.history = changes.history.newValue || [];
+        renderHistory();
+      }
+      if (changes.speedtest || changes.settings) load();
+    });
   }
 
   bindEvents();

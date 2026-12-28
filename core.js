@@ -1,0 +1,308 @@
+/* Shared background service. Platform differences are injected via api. */
+function createGGKDCore(api) {
+  "use strict";
+
+  const {
+    PROBE_URL,
+    PROBE_WARMUP_MS,
+    PROBE_WINDOW_MS,
+    PROBE_MAX_BYTES,
+    PROBE_MIN_BYTES,
+    PROBE_ROUNDS_MAX,
+    PROBE_ROUND_TIMEOUT_MS,
+    PROBE_TIMEOUT_MS,
+    PROBE_RANGE_SPAN,
+    probeRange,
+    summarizeRounds,
+    defaultSettings,
+    normalizeSettings,
+    normalizeSource,
+    pickBestSource,
+    buildAcceleratedUrl,
+    detectGithubDownload
+  } = GHAccel;
+
+  const HISTORY_LIMIT = 8;
+  let testing = false;
+  let badgeTimer = null;
+
+  function errorText(err) {
+    const msg = (err && err.message) || "";
+    if (err && err.name === "AbortError") return "超时";
+    if (/timeout|timed out/i.test(msg)) return "超时";
+    if (/^HTTP \d+/.test(msg)) return msg;
+    return "连接失败";
+  }
+
+  async function setBadge(text, clearAfterMs) {
+    if (badgeTimer) clearTimeout(badgeTimer);
+    badgeTimer = null;
+    try {
+      await api.setBadge(text);
+      if (text && clearAfterMs) {
+        badgeTimer = setTimeout(() => {
+          api.setBadge("").catch(() => {});
+          badgeTimer = null;
+        }, clearAfterMs);
+      }
+    } catch (_) {}
+  }
+
+  async function getState() {
+    const stored = await api.storage.get({
+      settings: defaultSettings(),
+      speedtest: null,
+      history: []
+    });
+    return {
+      ...stored,
+      settings: normalizeSettings(stored.settings, stored.speedtest),
+      testing
+    };
+  }
+
+  async function saveSettings(settings, speedtest) {
+    const normalized = normalizeSettings(settings, speedtest);
+    await api.storage.set({ settings: normalized });
+    return normalized;
+  }
+
+  async function pushHistory(entry) {
+    const { history } = await api.storage.get({ history: [] });
+    await api.storage.set({ history: [entry, ...(history || [])].slice(0, HISTORY_LIMIT) });
+  }
+
+  /** One short steady-state range download; first round uses offset 0 like a real download. */
+  async function measureRound(source, offset, signal) {
+    const response = await fetch(source.prefix + PROBE_URL, {
+      method: "GET",
+      headers: { Range: probeRange(PROBE_RANGE_SPAN, offset) },
+      cache: "no-store",
+      signal
+    });
+    if (response.status !== 206 && !response.ok) throw new Error("HTTP " + response.status);
+    if (!response.body) throw new Error("无响应数据流");
+
+    const reader = response.body.getReader();
+    let firstAt = null;
+    let warmupDoneAt = null;
+    let warmupBytes = 0;
+    let measuredBytes = 0;
+    let endedAt = 0;
+    let readError = null;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const now = performance.now();
+        if (firstAt === null) firstAt = now;
+        endedAt = now;
+        if (warmupDoneAt === null) {
+          warmupBytes += value.byteLength;
+          if (now - firstAt >= PROBE_WARMUP_MS || warmupBytes >= 128 * 1024) warmupDoneAt = now;
+          continue;
+        }
+        if (now - warmupDoneAt >= PROBE_WINDOW_MS && measuredBytes >= PROBE_MIN_BYTES) {
+          endedAt = warmupDoneAt + PROBE_WINDOW_MS;
+          await reader.cancel();
+          break;
+        }
+        measuredBytes += value.byteLength;
+        if (measuredBytes >= PROBE_MAX_BYTES) {
+          await reader.cancel();
+          break;
+        }
+      }
+    } catch (err) {
+      readError = err;
+    } finally {
+      try { reader.releaseLock(); } catch (_) {}
+    }
+    if (warmupDoneAt !== null && measuredBytes >= PROBE_MIN_BYTES) {
+      const elapsedMs = Math.max(1, endedAt - warmupDoneAt);
+      return { speedBps: (measuredBytes / elapsedMs) * 1000, bytes: measuredBytes };
+    }
+    if (firstAt !== null && warmupBytes + measuredBytes >= PROBE_MIN_BYTES) {
+      const end = readError && readError.name === "AbortError" ? performance.now() : endedAt;
+      const elapsedMs = Math.max(1, end - firstAt);
+      return { speedBps: ((warmupBytes + measuredBytes) / elapsedMs) * 1000, bytes: warmupBytes + measuredBytes };
+    }
+    throw readError || new Error("样本不足");
+  }
+
+  /** Serial short rounds with early convergence; median resists jitter and stalls. */
+  async function measureSource(source) {
+    const budgetEnd = performance.now() + PROBE_TIMEOUT_MS;
+    const rounds = [];
+    let lastError = null;
+    for (let i = 0; i < PROBE_ROUNDS_MAX; i++) {
+      const remaining = budgetEnd - performance.now();
+      if (remaining <= 500) break;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.min(PROBE_ROUND_TIMEOUT_MS, remaining));
+      try {
+        rounds.push(await measureRound(source, i === 0 ? 0 : undefined, controller.signal));
+        const summary = summarizeRounds(rounds.map((r) => r.speedBps));
+        if (summary && summary.converged) break;
+      } catch (err) {
+        lastError = err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    const summary = summarizeRounds(rounds.map((r) => r.speedBps));
+    if (!summary) return { status: "error", error: errorText(lastError) };
+    return {
+      status: "ok",
+      speedBps: summary.median,
+      bytes: rounds.reduce((sum, r) => sum + r.bytes, 0),
+      rounds: rounds.length,
+      spread: Number(summary.spread.toFixed(2)),
+      approximate: rounds.length === 1
+    };
+  }
+
+  /**
+   * Progress is persisted to storage after each source, so reopening the popup
+   * mid-test restores finished results and the active spinner without any messages.
+   */
+  async function runSpeedTest() {
+    const state = await getState();
+    if (testing) return { running: true, speedtest: state.speedtest, settings: state.settings };
+    testing = true;
+    api.keepAlive(true);
+    const sources = state.settings.sources;
+    const results = {};
+    try {
+      for (let i = 0; i < sources.length; i++) {
+        const source = sources[i];
+        await api.storage.set({
+          speedtest: { results: { ...results }, running: true, currentId: source.id, index: i + 1, total: sources.length }
+        });
+        await setBadge((i + 1) + "/" + sources.length);
+        results[source.id] = await measureSource(source);
+      }
+      const speedtest = { results, measuredAt: new Date().toISOString(), running: false };
+      await api.storage.set({ speedtest });
+      const bestId = pickBestSource(sources, speedtest);
+      const settings = bestId
+        ? await saveSettings({ ...state.settings, selectedId: bestId }, speedtest)
+        : state.settings;
+      testing = false;
+      await setBadge("✓", 1500);
+      return { speedtest, settings };
+    } catch (err) {
+      testing = false;
+      await api.storage.set({ speedtest: { results, measuredAt: new Date().toISOString(), running: false } });
+      await setBadge("");
+      throw err;
+    } finally {
+      api.keepAlive(false);
+    }
+  }
+
+  async function convertLink(url, sourceId) {
+    const detected = detectGithubDownload(url, "https://github.com/", false);
+    if (!detected) return { ok: false, reason: "not-github" };
+    const state = await getState();
+    if (!state.settings.enabled) return { ok: false, reason: "disabled" };
+    const id = sourceId || state.settings.selectedId;
+    const acceleratedUrl = buildAcceleratedUrl(detected.href, { ...state.settings, selectedId: id });
+    if (!acceleratedUrl) return { ok: false, reason: "no-source" };
+    const copied = await api.writeClipboard(acceleratedUrl);
+    await pushHistory({
+      originalUrl: detected.href, acceleratedUrl, sourceId: id, at: new Date().toISOString()
+    });
+    await setBadge("✓", 1500);
+    return { ok: true, copied, acceleratedUrl, sourceId: id };
+  }
+
+  async function handleMessage(message) {
+    if (!message || typeof message.type !== "string") return undefined;
+    switch (message.type) {
+      case "GET_STATE":
+        return getState();
+      case "UPDATE_SETTINGS": {
+        const state = await getState();
+        return saveSettings({ ...state.settings, ...message.patch }, state.speedtest);
+      }
+      case "ADD_SOURCE": {
+        const source = normalizeSource(message.input);
+        if (!source || source.direct) return { ok: false, error: "请填 https:// 域名或前缀" };
+        const state = await getState();
+        if (state.settings.sources.some((s) => s.id === source.id)) {
+          return { ok: false, error: "该源已存在" };
+        }
+        const settings = await saveSettings(
+          { ...state.settings, sources: [...state.settings.sources, source] }, state.speedtest
+        );
+        return { ok: true, settings, id: source.id };
+      }
+      case "DELETE_SOURCE": {
+        const state = await getState();
+        if (state.settings.sources.length <= 1) return { ok: false, error: "至少保留一个源" };
+        const sources = state.settings.sources.filter((s) => s.id !== message.id);
+        if (sources.length === state.settings.sources.length) return { ok: false, error: "源不存在" };
+        return { ok: true, settings: await saveSettings({ ...state.settings, sources }, state.speedtest) };
+      }
+      case "RESTORE_BUILTINS": {
+        const state = await getState();
+        const existing = new Set(state.settings.sources.map((s) => s.id));
+        const missing = GHAccel.BUILTIN_SOURCES.filter((s) => !existing.has(s.id));
+        if (!missing.length) return { ok: true, settings: state.settings };
+        return {
+          ok: true,
+          settings: await saveSettings(
+            { ...state.settings, sources: [...state.settings.sources, ...missing] }, state.speedtest
+          )
+        };
+      }
+      case "REORDER_SOURCES": {
+        const state = await getState();
+        if (!Array.isArray(message.ids)) return { ok: false };
+        const byId = new Map(state.settings.sources.map((s) => [s.id, s]));
+        const reordered = message.ids.map((id) => byId.get(id)).filter(Boolean);
+        if (reordered.length !== state.settings.sources.length) return { ok: false };
+        return {
+          ok: true,
+          settings: await saveSettings({ ...state.settings, sources: reordered }, state.speedtest)
+        };
+      }
+      case "RUN_SPEEDTEST":
+        return runSpeedTest();
+      case "NOTIFY_CONVERTED":
+        await pushHistory({
+          originalUrl: message.originalUrl,
+          acceleratedUrl: message.acceleratedUrl,
+          sourceId: message.sourceId,
+          at: new Date().toISOString()
+        });
+        await setBadge("✓", 1500);
+        return { ok: true };
+      case "RECORD_COPY":
+        return convertLink(message.url, message.sourceId);
+      case "COPY_TEXT":
+        return api.writeClipboard(message.text || "");
+      case "CLEAR_HISTORY":
+        await api.storage.set({ history: [] });
+        return { ok: true };
+      default:
+        return undefined;
+    }
+  }
+
+  async function onContextMenu(info) {
+    let url = info.linkUrl || (info.selectionText && info.selectionText.trim());
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+    const detected = detectGithubDownload(url, "https://github.com/", false);
+    if (!detected) return setBadge("!", 1500);
+    await convertLink(detected.href);
+  }
+
+  function initMenus() {
+    api.createMenu("copy-gh-accelerated-link", "复制 GitHub 加速链接", onContextMenu);
+  }
+
+  return { handleMessage, initMenus };
+}

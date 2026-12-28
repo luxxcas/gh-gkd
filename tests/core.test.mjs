@@ -89,6 +89,7 @@ assert.match(r1, /^bytes=(\d+)-(\d+)$/);
 const [s1, e1] = r1.slice(6).split("-").map(Number);
 assert.equal(e1 - s1 + 1, A.PROBE_RANGE_SPAN);
 assert.ok(s1 >= 1024 * 1024);
+assert.equal(A.probeRange(A.PROBE_RANGE_SPAN, 0), "bytes=0-" + (A.PROBE_RANGE_SPAN - 1));
 
 // Sorting and auto-pick (speed desc)
 const sources = [
@@ -111,5 +112,41 @@ assert.equal(A.pickBestSource(sources, { results: { "b.example.com": results["b.
 assert.equal(A.formatSpeed(6.41 * 1024 * 1024), "6.41 MB/s");
 assert.equal(A.formatSpeed(750 * 1024), "750 KB/s");
 assert.equal(A.fileNameFromUrl(original + "?token=abc"), "app.zip");
+
+// Shared background service: progress must be persisted after each source so
+// reopening the popup mid-test restores finished results instead of "waiting".
+const store = { settings: A.defaultSettings(), speedtest: null, history: [] };
+const writes = [];
+const api = {
+  storage: {
+    get: async (defaults) => ({ ...defaults, ...store }),
+    set: async (values) => { Object.assign(store, values); writes.push(values); }
+  },
+  setBadge: async () => {},
+  writeClipboard: async () => true,
+  keepAlive: () => {},
+  createMenu: () => {}
+};
+const fakeReader = () => ({
+  read: async () => ({ done: false, value: new Uint8Array(300000) }),
+  cancel: async () => {},
+  releaseLock: () => {}
+});
+const svcCtx = {
+  GHAccel: A, performance, setTimeout, clearTimeout, AbortController, Uint8Array,
+  fetch: async () => ({ status: 206, ok: true, body: { getReader: fakeReader } })
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), svcCtx);
+const core = svcCtx.createGGKDCore(api);
+await core.handleMessage({ type: "RUN_SPEEDTEST" });
+const partialWrites = writes.filter((w) => w.speedtest && w.speedtest.running);
+assert.equal(partialWrites.length, A.defaultSettings().sources.length);
+assert.ok(partialWrites[0].speedtest.currentId);
+assert.equal(partialWrites[partialWrites.length - 1].speedtest.total, A.defaultSettings().sources.length);
+const finalState = await core.handleMessage({ type: "GET_STATE" });
+assert.equal(finalState.speedtest.running, false);
+assert.equal(Object.keys(finalState.speedtest.results).length, A.defaultSettings().sources.length);
+assert.equal(Object.values(finalState.speedtest.results)[0].status, "ok");
+assert.equal((await core.handleMessage({ type: "ADD_SOURCE", input: "github.com" })).ok, false);
 
 console.log("core tests passed");

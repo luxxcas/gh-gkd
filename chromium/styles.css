@@ -33,6 +33,7 @@ select, input[type="text"] {
   background: #fff; color: #1f2328;
 }
 select:focus, input[type="text"]:focus { outline: 2px solid #b6d7ff; border-color: #2f81f7; }
+input[type="text"]::placeholder { color: #8c959f; opacity: 1; }
 button { cursor: pointer; border: 1px solid #d0d7de; border-radius: 6px; background: #f6f8fa; color: #1f2328; padding: 5px 10px; }
 button:hover:not(:disabled) { background: #eef1f4; }
 button.primary { background: #2f81f7; border-color: #2f81f7; color: #fff; font-weight: 600; }

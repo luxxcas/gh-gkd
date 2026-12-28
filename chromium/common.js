@@ -39,10 +39,13 @@ var GHAccel = (() => {
   const PROBE_TIMEOUT_MS = 7000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
-  // Random offsets in a wide spread prevent proxy caches from serving a hot slice.
-  function probeRange(bytes) {
-    const offset = 1024 * 1024 + Math.floor(Math.random() * 32 * 1024 * 1024);
-    return "bytes=" + offset + "-" + (offset + bytes - 1);
+  // First round starts at byte 0 (like a real browser download); later rounds use
+  // random offsets in a wide spread to expose cached-slice bias or link stalls.
+  function probeRange(bytes, offset) {
+    const start = typeof offset === "number"
+      ? offset
+      : 1024 * 1024 + Math.floor(Math.random() * 32 * 1024 * 1024);
+    return "bytes=" + start + "-" + (start + bytes - 1);
   }
 
   const GITHUB_DOWNLOAD_HOSTS = new Set([

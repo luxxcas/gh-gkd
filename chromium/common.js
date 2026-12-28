@@ -1,0 +1,242 @@
+/* Pure logic shared by background, content and UI scripts. */
+var GHAccel = (() => {
+  "use strict";
+
+  const BUILTIN_SOURCES = [
+    { id: "hk.gh-proxy.org", prefix: "https://hk.gh-proxy.org/", note: "香港国内优化节点", builtin: true },
+    { id: "cdn.gh-proxy.org", prefix: "https://cdn.gh-proxy.org/", note: "Fastly CDN 节点", builtin: true },
+    { id: "edgeone.gh-proxy.org", prefix: "https://edgeone.gh-proxy.org/", note: "腾讯云 EdgeOne 节点", builtin: true },
+    { id: "v4.gh-proxy.org", prefix: "https://v4.gh-proxy.org/", note: "Cloudflare v4 节点", builtin: true },
+    { id: "gh-proxy.org", prefix: "https://gh-proxy.org/", note: "官方主站（兜底）", builtin: true }
+  ];
+
+  const ACTIONS = ["open-copy", "open", "copy"];
+
+  // 64 MB official Release asset, matching tools/github_mirror_speedtest.py.
+  const PROBE_URL =
+    "https://github.com/git-for-windows/git/releases/download/" +
+    "v2.50.0.windows.1/PortableGit-2.50.0-64-bit.7z.exe";
+  const PROBE_LIGHT_BYTES = 1024;
+  const PROBE_SAMPLE_TARGET = 1024 * 1024;
+  const PROBE_ROUNDS = 2;
+  const PROBE_TIMEOUT_MS = 12000;
+
+  // Random offsets prevent proxy caches from serving the same cached slice to every source.
+  function probeRange(bytes) {
+    const offset = 1024 * 1024 + Math.floor(Math.random() * 16 * 1024 * 1024);
+    return "bytes=" + offset + "-" + (offset + bytes - 1);
+  }
+
+  const GITHUB_DOWNLOAD_HOSTS = new Set([
+    "codeload.github.com",
+    "objects.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "gist.githubusercontent.com",
+    "media.githubusercontent.com"
+  ]);
+  const RELEASE_ASSET = /^\/[^/]+\/[^/]+\/releases\/download\/[^/]+\/.+/;
+  const ARCHIVE = /^\/[^/]+\/[^/]+\/archive\/(refs\/(tags|heads)\/)?[^/]+\.(zip|tar\.gz|tgz|tar\.bz2|tar)$/;
+  const GIST_DOWNLOAD = /^\/[^/]+\/[^/]+\/download(\/|$)/;
+  const BINARY_EXT = /\.(zip|7z|rar|tar|gz|tgz|bz2|xz|exe|msi|dmg|pkg|deb|rpm|apk|ipa|iso|img|bin|jar|dll|so|pdf|mp4|mkv|whl)$/i;
+
+  function defaultSettings() {
+    return {
+      enabled: true,
+      action: "open-copy",
+      selectedId: BUILTIN_SOURCES[0].id,
+      sources: BUILTIN_SOURCES.map((s) => ({ ...s })),
+      sortMode: "manual"
+    };
+  }
+
+  function normalizeSource(raw) {
+    if (!raw) return null;
+    const text = (typeof raw === "string" ? raw : raw.prefix || raw.id || "").trim();
+    if (!text) return null;
+    const candidate = /^https?:\/\//i.test(text) ? text : "https://" + text;
+    let url;
+    try {
+      url = new URL(candidate);
+    } catch (_) {
+      return null;
+    }
+    if (url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
+      return null;
+    }
+    const host = url.host.toLowerCase();
+    if (!/^[a-z0-9.-]+(?::\d{1,5})?$/.test(host) || host.includes("..")) return null;
+    if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com")) {
+      return null;
+    }
+    const isBuiltin = BUILTIN_SOURCES.some((s) => s.id === host);
+    const customNote = typeof raw === "object" && typeof raw.note === "string" ? raw.note.trim() : "";
+    const builtinNote = (BUILTIN_SOURCES.find((s) => s.id === host) || {}).note || "内置源";
+    return {
+      id: host,
+      prefix: "https://" + host + "/",
+      note: (customNote || builtinNote).slice(0, 40),
+      builtin: isBuiltin
+    };
+  }
+
+  /** Normalize settings and migrate v1 multi-select / strategy into a single selectedId. */
+  function normalizeSettings(raw, speedtest) {
+    const base = defaultSettings();
+    if (!raw || typeof raw !== "object") return base;
+
+    let sources = base.sources;
+    if (Array.isArray(raw.sources)) {
+      const seen = new Set();
+      const parsed = raw.sources.map(normalizeSource).filter((s) => {
+        if (!s || seen.has(s.id)) return false;
+        seen.add(s.id);
+        return true;
+      });
+      if (parsed.length) sources = parsed;
+    }
+
+    let selectedId = typeof raw.selectedId === "string" ? raw.selectedId : "";
+    if (!selectedId && Array.isArray(raw.selected) && raw.selected.length) {
+      const candidates = raw.selected.filter((id) => sources.some((s) => s.id === id));
+      const results = (speedtest && speedtest.results) || {};
+      const measured = candidates
+        .map((id) => ({ id, r: results[id] }))
+        .filter((x) => x.r && x.r.status === "ok" && x.r.speedBps > 0)
+        .sort((a, b) => b.r.speedBps - a.r.speedBps);
+      selectedId = raw.strategy === "order" ? candidates[0] : (measured[0] && measured[0].id) || candidates[0] || "";
+    }
+    if (!sources.some((s) => s.id === selectedId)) selectedId = sources[0].id;
+
+    // v1 "open" always copied too; preserve that behavior after upgrade.
+    let action = raw.action === "open" ? "open-copy" : raw.action;
+    if (!ACTIONS.includes(action)) action = base.action;
+
+    return {
+      enabled: raw.enabled !== false,
+      action,
+      selectedId,
+      sources,
+      sortMode: raw.sortMode === "speed" ? "speed" : "manual"
+    };
+  }
+
+  function isUsable(result) {
+    return !!(
+      result && result.status === "ok" &&
+      ((result.mode === "light" && isFinite(result.latencyMs)) || result.speedBps > 0)
+    );
+  }
+
+  /** Rank by the metric of the actual test: throughput desc, or latency asc. */
+  function rankSources(sources, speedtest) {
+    const results = (speedtest && speedtest.results) || {};
+    return sources.slice().sort((a, b) => {
+      const ra = results[a.id];
+      const rb = results[b.id];
+      const okA = isUsable(ra);
+      const okB = isUsable(rb);
+      if (okA && okB) {
+        if (ra.mode === "light" || rb.mode === "light") return ra.latencyMs - rb.latencyMs;
+        return rb.speedBps - ra.speedBps;
+      }
+      return okA ? -1 : okB ? 1 : 0;
+    });
+  }
+
+  function sortSources(sources, speedtest, sortMode) {
+    return sortMode === "speed" ? rankSources(sources, speedtest) : sources.slice();
+  }
+
+  function pickBestSource(sources, speedtest) {
+    const ranked = rankSources(sources, speedtest);
+    const results = (speedtest && speedtest.results) || {};
+    return ranked[0] && isUsable(results[ranked[0].id]) ? ranked[0].id : null;
+  }
+
+  function detectGithubDownload(href, baseHref, hasDownloadAttr) {
+    if (!href) return null;
+    const trimmed = String(href).trim();
+    if (!trimmed || /^(javascript|data|mailto|about|blob):/i.test(trimmed)) return null;
+    let url;
+    try {
+      url = new URL(trimmed, baseHref || "https://github.com/");
+    } catch (_) {
+      return null;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+
+    const host = url.hostname.toLowerCase();
+    const path = url.pathname;
+    if (host === "codeload.github.com") return url;
+    if (GITHUB_DOWNLOAD_HOSTS.has(host)) {
+      if (host === "raw.githubusercontent.com" || host === "gist.githubusercontent.com") {
+        return hasDownloadAttr || /[?&]download(=|&|$)/i.test(url.search) || BINARY_EXT.test(path) ? url : null;
+      }
+      if (host === "media.githubusercontent.com" && !hasDownloadAttr && !BINARY_EXT.test(path)) return null;
+      return url;
+    }
+    if (host === "github.com") {
+      if (RELEASE_ASSET.test(path) || ARCHIVE.test(path) || GIST_DOWNLOAD.test(path)) return url;
+      return hasDownloadAttr && BINARY_EXT.test(path) ? url : null;
+    }
+    if (host === "gist.github.com" && GIST_DOWNLOAD.test(path)) return url;
+    return null;
+  }
+
+  function buildAcceleratedUrl(originalUrl, settings) {
+    const source = (settings.sources || []).find((s) => s.id === settings.selectedId);
+    return source ? source.prefix + originalUrl : null;
+  }
+
+  function formatSpeed(bps) {
+    if (!bps || bps <= 0) return "--";
+    return bps >= 1024 * 1024
+      ? (bps / (1024 * 1024)).toFixed(2) + " MB/s"
+      : (bps / 1024).toFixed(0) + " KB/s";
+  }
+
+  function formatLatency(ms) {
+    return ms === null || ms === undefined || !isFinite(ms) ? "--" : Math.round(ms) + " ms";
+  }
+
+  function formatTime(iso) {
+    if (!iso) return "尚未测速";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return "尚未测速";
+    const pad = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function fileNameFromUrl(url) {
+    try {
+      const path = new URL(url).pathname;
+      return decodeURIComponent(path.split("/").filter(Boolean).pop() || "") || url;
+    } catch (_) {
+      return url;
+    }
+  }
+
+  return {
+    BUILTIN_SOURCES,
+    ACTIONS,
+    PROBE_URL,
+    PROBE_LIGHT_BYTES,
+    PROBE_SAMPLE_TARGET,
+    PROBE_ROUNDS,
+    PROBE_TIMEOUT_MS,
+    probeRange,
+    defaultSettings,
+    normalizeSource,
+    normalizeSettings,
+    sortSources,
+    pickBestSource,
+    isUsable,
+    detectGithubDownload,
+    buildAcceleratedUrl,
+    formatSpeed,
+    formatLatency,
+    formatTime,
+    fileNameFromUrl
+  };
+})();

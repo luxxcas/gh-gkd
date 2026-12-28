@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "GGKD",
+  "version": "2.1.0",
+  "description": "点击 GitHub 下载链接自动换用加速源，支持测速优选与复制链接。",
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png",
+      "128": "icons/icon-128.png"
+    },
+    "default_title": "GGKD",
+    "default_popup": "popup.html"
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["shim.js", "common.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "permissions": [
+    "clipboardWrite",
+    "contextMenus",
+    "offscreen",
+    "storage"
+  ],
+  "host_permissions": ["<all_urls>"]
+}

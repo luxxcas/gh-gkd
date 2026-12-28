@@ -1,6 +1,6 @@
-# GitHub 下载加速（Firefox 插件）
+# GGKD（GitHub 下载加速浏览器插件）
 
-点击网页上的 GitHub 下载链接时，自动换成加速链接交给 Firefox 下载，或复制给第三方下载器。
+点击网页上的 GitHub 下载链接时，自动换成加速链接交给浏览器下载，或复制给第三方下载器。提供 Firefox 与 Chromium 两个版本，功能一致。
 
 ## 功能
 
@@ -16,10 +16,18 @@
 
 ## 安装
 
-从 Release 下载 `gh-download-accelerator-2.1.0-beta1.xpi`：
+### Firefox
+下载 `ggkd-2.1.0-beta1-firefox.xpi`：
+1. 地址栏输入 `about:addons` → 右上角齿轮 →「从文件安装附加组件」，选择 `.xpi`。
+2. 正式版若提示未签名，可在 `about:config` 将 `xpinstall.signatures.required` 设为 `false`，或用 Firefox 开发版；也可在 `about:debugging#/runtime/this-firefox` 临时载入 `manifest.json`（重启后需重新载入）。
 
-1. Firefox 地址栏输入 `about:addons` → 右上角齿轮 →「从文件安装附加组件」，选择 `.xpi`。
-2. 若正式版提示未签名，可在 `about:config` 将 `xpinstall.signatures.required` 设为 `false`，或使用 Firefox Developer Edition / Nightly；也可在 `about:debugging#/runtime/this-firefox` 临时载入 `manifest.json`（重启后需重新载入）。
+### Chromium（Chrome / Edge / Brave 等）
+推荐使用**解压目录** `chromium/`（包含 `manifest.json` 等文件）：
+1. 地址栏输入 `chrome://extensions`（Edge 为 `edge://extensions`）。
+2. 打开右上角「开发者模式」→「加载已解压的扩展程序」→ 选择 `chromium/` 目录。
+3. 也可下载自签名 `ggkd-2.1.0-beta1-chromium.crx` 测试；Chrome 正式版对非商店签名的 `.crx` 有安装限制，若被拦截请用上一步的解压目录方式。
+
+> 稳定版 Chrome 对商店外扩展有安装提示；个人测试用「加载已解压的扩展程序」最稳妥，长期分发需要上架 Chrome Web Store 或企业策略部署。
 
 ## 代理与流量
 

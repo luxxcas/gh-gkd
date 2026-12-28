@@ -1,6 +1,6 @@
 {
   "manifest_version": 2,
-  "name": "GitHub 下载加速助手",
+  "name": "GGKD",
   "version": "2.1.0",
   "description": "点击 GitHub 下载链接自动换用加速源，支持测速优选与复制链接。",
   "browser_specific_settings": {
@@ -23,7 +23,7 @@
       "96": "icons/icon-96.png",
       "128": "icons/icon-128.png"
     },
-    "default_title": "GitHub 下载加速助手",
+    "default_title": "GGKD",
     "default_popup": "popup.html"
   },
   "options_ui": {

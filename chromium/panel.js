@@ -6,6 +6,7 @@
     defaultSettings,
     sortSources,
     formatSpeed,
+    formatBytes,
     formatTime,
     fileNameFromUrl
   } = GHAccel;
@@ -13,7 +14,6 @@
   const $ = (id) => document.getElementById(id);
   const send = (message) => browser.runtime.sendMessage(message).catch(() => null);
   let state = { settings: defaultSettings(), speedtest: null, history: [], testing: false };
-  let draggedId = null;
 
   async function load() {
     const next = await send({ type: "GET_STATE" });
@@ -61,8 +61,10 @@
       const handle = document.createElement("span");
       handle.className = "drag-handle";
       handle.textContent = "⋮⋮";
-      handle.title = "拖动排序";
-      handle.draggable = settings.sortMode === "manual";
+      handle.title = "拖动排序（方向键也可调整）";
+      handle.tabIndex = 0;
+      handle.setAttribute("role", "button");
+      handle.setAttribute("aria-label", "拖动 " + source.id + " 排序");
       handle.hidden = settings.sortMode !== "manual";
 
       const radio = document.createElement("input");
@@ -89,7 +91,8 @@
       const detail = document.createElement("span");
       if (result && result.status === "ok") {
         speed.textContent = formatSpeed(result.speedBps);
-        detail.textContent = (result.durationMs / 1000).toFixed(1) + "s";
+        detail.textContent = formatBytes(result.bytes);
+        metric.title = "稳态测速 " + (result.durationMs / 1000).toFixed(1) + "s · 采样 " + formatBytes(result.bytes);
       } else if (result) {
         speed.className = "error";
         speed.textContent = "失败";
@@ -207,48 +210,109 @@
       }
     });
 
-    list.addEventListener("dragstart", (e) => {
-      const handle = e.target.closest(".drag-handle");
-      if (!handle) return e.preventDefault();
-      draggedId = handle.closest(".source-item").dataset.id;
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", draggedId);
-      handle.closest(".source-item").classList.add("dragging");
-    });
-    list.addEventListener("dragover", (e) => {
-      const row = e.target.closest(".source-item");
-      if (!draggedId || !row || row.dataset.id === draggedId) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      list.querySelectorAll(".drag-over").forEach((n) => n.classList.remove("drag-over"));
-      row.classList.add("drag-over");
-    });
-    list.addEventListener("drop", async (e) => {
-      const row = e.target.closest(".source-item");
-      if (!draggedId || !row || row.dataset.id === draggedId) return;
-      e.preventDefault();
-      const ids = Array.from(list.querySelectorAll(".source-item")).map((n) => n.dataset.id);
-      const from = ids.indexOf(draggedId);
-      const to = ids.indexOf(row.dataset.id);
-      if (from < 0 || to < 0) return;
-      ids.splice(from, 1);
-      ids.splice(to, 0, draggedId);
+    async function commitOrder(ids, focusId) {
       const byId = new Map(state.settings.sources.map((s) => [s.id, s]));
       await update({
         sources: ids.map((id) => byId.get(id)).filter(Boolean),
         sortMode: "manual"
       });
       setStatus("顺序已更新");
+      if (focusId) {
+        const row = Array.from(list.querySelectorAll(".source-item")).find((n) => n.dataset.id === focusId);
+        const handle = row && row.querySelector(".drag-handle");
+        if (handle) handle.focus();
+      }
+    }
+
+    // Pointer-driven drag: the grabbed row follows the pointer while siblings glide aside.
+    let drag = null;
+    list.addEventListener("pointerdown", (e) => {
+      const handle = e.target.closest(".drag-handle");
+      if (!handle || e.button !== 0 || state.settings.sortMode !== "manual") return;
+      const rows = Array.from(list.querySelectorAll(".source-item"));
+      const row = handle.closest(".source-item");
+      const from = rows.indexOf(row);
+      if (from < 0 || rows.length < 2) return;
+      drag = {
+        id: row.dataset.id,
+        row,
+        handle,
+        rows,
+        from,
+        to: from,
+        pointerId: e.pointerId,
+        startY: e.clientY,
+        step: row.getBoundingClientRect().height + (parseFloat(getComputedStyle(list).rowGap) || 5),
+        active: false
+      };
+      try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
     });
-    list.addEventListener("dragend", () => {
-      draggedId = null;
-      list.querySelectorAll(".dragging,.drag-over").forEach((n) => n.classList.remove("dragging", "drag-over"));
+    list.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const dy = e.clientY - drag.startY;
+      if (!drag.active) {
+        if (Math.abs(dy) < 4) return;
+        drag.active = true;
+        drag.row.classList.add("is-dragging");
+        list.classList.add("is-drag-active");
+      }
+      e.preventDefault();
+      const to = Math.max(0, Math.min(drag.rows.length - 1, drag.from + Math.round(dy / drag.step)));
+      drag.to = to;
+      drag.row.style.transform = "translateY(" + dy + "px) scale(1.015)";
+      drag.rows.forEach((r, i) => {
+        if (r === drag.row) return;
+        let shift = 0;
+        if (to > drag.from && i > drag.from && i <= to) shift = -drag.step;
+        else if (to < drag.from && i >= to && i < drag.from) shift = drag.step;
+        r.style.transform = shift ? "translateY(" + shift + "px)" : "";
+      });
+    });
+    async function finishDrag(e, commit) {
+      if (!drag || (e && e.pointerId !== drag.pointerId)) return;
+      const d = drag;
+      drag = null;
+      try { d.handle.releasePointerCapture(d.pointerId); } catch (_) {}
+      d.row.classList.remove("is-dragging");
+      list.classList.remove("is-drag-active");
+      if (commit && d.active && d.to !== d.from) {
+        const ids = d.rows.map((r) => r.dataset.id);
+        ids.splice(d.from, 1);
+        ids.splice(d.to, 0, d.id);
+        await commitOrder(ids);
+        return;
+      }
+      d.rows.forEach((r) => { r.style.transform = ""; });
+    }
+    list.addEventListener("pointerup", (e) => finishDrag(e, true));
+    list.addEventListener("pointercancel", (e) => finishDrag(e, false));
+    list.addEventListener("lostpointercapture", () => finishDrag(null, false));
+
+    list.addEventListener("keydown", async (e) => {
+      const handle = e.target.closest(".drag-handle");
+      if (!handle || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      if (state.settings.sortMode !== "manual") return;
+      e.preventDefault();
+      const ids = Array.from(list.querySelectorAll(".source-item")).map((n) => n.dataset.id);
+      const id = handle.closest(".source-item").dataset.id;
+      const i = ids.indexOf(id);
+      const j = i + (e.key === "ArrowUp" ? -1 : 1);
+      if (j < 0 || j >= ids.length) return;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      await commitOrder(ids, id);
+    });
+
+    browser.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === "SPEEDTEST_PROGRESS") {
+        setStatus("测速中 " + msg.index + "/" + msg.total + " · " + msg.id);
+      }
     });
 
     async function runTest() {
       if (state.testing) return;
       state.testing = true;
-      setStatus("测速中，串行检测各源…");
+      setStatus("测速中…");
       renderSummary();
       const res = await send({ type: "RUN_SPEEDTEST" });
       state.testing = false;

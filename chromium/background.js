@@ -4,9 +4,12 @@
 const {
   BUILTIN_SOURCES,
   PROBE_URL,
-  PROBE_SAMPLE_TARGET,
-  PROBE_ROUNDS,
+  PROBE_WARMUP_MS,
+  PROBE_WINDOW_MS,
+  PROBE_MAX_BYTES,
+  PROBE_MIN_BYTES,
   PROBE_TIMEOUT_MS,
+  PROBE_RANGE_SPAN,
   probeRange,
   defaultSettings,
   normalizeSettings,
@@ -92,86 +95,92 @@ function errorText(err) {
   return err && err.name === "AbortError" ? "超时" : (err && err.message) || "连接失败";
 }
 
-/** Read one random Range slice and stop as soon as the sample target is reached. */
-async function readSlice(source, signal) {
-  const start = performance.now();
-  const response = await fetch(source.prefix + PROBE_URL, {
-    method: "GET",
-    headers: { Range: probeRange(PROBE_SAMPLE_TARGET) },
-    cache: "no-store",
-    signal
-  });
-  if (response.status !== 206 && !response.ok) throw new Error("HTTP " + response.status);
-  if (!response.body) throw new Error("无响应数据流");
-
-  const reader = response.body.getReader();
-  let firstAt = null;
-  let total = 0;
-  let readError = null;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (firstAt === null) firstAt = performance.now();
-      total += value.byteLength;
-      if (total >= PROBE_SAMPLE_TARGET) {
-        await reader.cancel();
-        break;
-      }
-    }
-  } catch (err) {
-    readError = err;
-  } finally {
-    try { reader.releaseLock(); } catch (_) {}
-  }
-  // Under a slow link a partial sample still gives a usable speed estimate.
-  if (total < 256 * 1024) throw readError || new Error("样本不足");
-  const end = performance.now();
-  const transferMs = Math.max(1, end - (firstAt === null ? start : firstAt));
-  return {
-    bytes: total,
-    durationMs: end - start,
-    speedBps: (total / transferMs) * 1000
-  };
-}
-
-/** Sources and rounds run serially so they do not compete for bandwidth. */
+/** Fixed-window steady-state throughput: equal 2 s window, 2 MB cap, 6 s deadline. */
 async function measureSource(source) {
-  const rounds = [];
-  let lastError = null;
-  for (let i = 0; i < PROBE_ROUNDS; i++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetch(source.prefix + PROBE_URL, {
+      method: "GET",
+      headers: { Range: probeRange(PROBE_RANGE_SPAN) },
+      cache: "no-store",
+      signal: controller.signal
+    });
+    if (response.status !== 206 && !response.ok) throw new Error("HTTP " + response.status);
+    if (!response.body) throw new Error("无响应数据流");
+
+    const reader = response.body.getReader();
+    let firstAt = null;
+    let warmupDoneAt = null;
+    let warmupBytes = 0;
+    let measuredBytes = 0;
+    let endedAt = 0;
+    let readError = null;
     try {
-      rounds.push(await readSlice(source, controller.signal));
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const now = performance.now();
+        if (firstAt === null) firstAt = now;
+        if (warmupDoneAt === null) {
+          warmupBytes += value.byteLength;
+          if (now - firstAt >= PROBE_WARMUP_MS || warmupBytes >= 256 * 1024) {
+            warmupDoneAt = now;
+          }
+          continue;
+        }
+        if (now - warmupDoneAt >= PROBE_WINDOW_MS && measuredBytes >= PROBE_MIN_BYTES) {
+          endedAt = warmupDoneAt + PROBE_WINDOW_MS;
+          await reader.cancel();
+          break;
+        }
+        measuredBytes += value.byteLength;
+        endedAt = now;
+        if (measuredBytes >= PROBE_MAX_BYTES) {
+          await reader.cancel();
+          break;
+        }
+      }
     } catch (err) {
-      lastError = err;
+      readError = err;
     } finally {
-      clearTimeout(timer);
+      try { reader.releaseLock(); } catch (_) {}
     }
+    if (warmupDoneAt === null || measuredBytes < PROBE_MIN_BYTES) {
+      throw readError || (controller.signal.aborted ? new Error("超时") : new Error("样本不足"));
+    }
+    const elapsedMs = Math.max(1, endedAt - warmupDoneAt);
+    return {
+      status: "ok",
+      speedBps: (measuredBytes / elapsedMs) * 1000,
+      bytes: measuredBytes,
+      durationMs: Math.round(elapsedMs)
+    };
+  } catch (err) {
+    return { status: "error", error: errorText(err) };
+  } finally {
+    clearTimeout(timer);
   }
-  if (!rounds.length) return { status: "error", error: errorText(lastError) };
-  rounds.sort((a, b) => a.speedBps - b.speedBps);
-  const median = rounds[Math.floor(rounds.length / 2)];
-  return {
-    status: "ok",
-    speedBps: median.speedBps,
-    durationMs: Math.round(rounds.reduce((sum, r) => sum + r.durationMs, 0)),
-    bytes: median.bytes,
-    rounds: rounds.length
-  };
 }
 
 async function runSpeedTest() {
   if (testing) return { running: true };
   testing = true;
-  await setBadge("…");
   // Keep the MV3 service worker alive during a serial test of many sources.
   const keepAlive = setInterval(() => { chrome.storage.local.get("ping").catch(() => {}); }, 10000);
   const state = await getState();
+  const sources = state.settings.sources;
   try {
     const results = {};
-    for (const source of state.settings.sources) {
+    for (let i = 0; i < sources.length; i++) {
+      const source = sources[i];
+      await setBadge((i + 1) + "/" + sources.length);
+      chrome.runtime.sendMessage({
+        type: "SPEEDTEST_PROGRESS",
+        index: i + 1,
+        total: sources.length,
+        id: source.id
+      }).catch(() => {});
       results[source.id] = await measureSource(source);
     }
     const speedtest = { results, measuredAt: new Date().toISOString(), probeUrl: PROBE_URL };

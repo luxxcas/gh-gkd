@@ -60,12 +60,23 @@ button:disabled { opacity: .55; cursor: default; }
 .source-list { display: flex; flex-direction: column; gap: 5px; }
 .source-item {
   display: flex; align-items: center; gap: 6px; padding: 5px 6px;
-  border: 1px solid #eaeef2; border-left: 3px solid transparent; border-radius: 6px;
+  border: 1px solid #d8dee4; border-radius: 6px; background: #fff;
+  transition: transform .18s cubic-bezier(.2, .7, .3, 1), box-shadow .16s ease, border-color .16s ease, background .16s ease;
 }
-.source-item.is-selected { border-color: #b6d7ff; border-left-color: #2f81f7; background: #f0f7ff; }
-.source-item.dragging { opacity: .45; }
-.source-item.drag-over { border-top: 2px solid #2f81f7; }
-.drag-handle { cursor: grab; color: #8c959f; font-size: 12px; padding: 0 1px; user-select: none; flex: none; line-height: 1; }
+.source-item:hover { border-color: #b6d7ff; }
+.source-item.is-selected { border-color: #b6d7ff; box-shadow: inset 3px 0 0 #2f81f7; background: #f0f7ff; }
+.source-list.is-drag-active { user-select: none; }
+.source-item.is-dragging {
+  position: relative; z-index: 3; border-color: #2f81f7; background: #fff;
+  box-shadow: 0 8px 20px rgba(31, 35, 40, .18); transition: none;
+}
+.drag-handle {
+  cursor: grab; color: #a0a8b2; font-size: 13px; padding: 3px 2px; border-radius: 4px;
+  user-select: none; flex: none; line-height: 1; touch-action: none;
+}
+.drag-handle:hover { color: #57606a; background: #eef1f4; }
+.drag-handle:active, .source-item.is-dragging .drag-handle { cursor: grabbing; color: #2f81f7; }
+.drag-handle:focus-visible { outline: 2px solid #b6d7ff; outline-offset: 1px; }
 .drag-handle[hidden] { display: none; }
 .source-item input[type="radio"] { width: 14px; height: 14px; accent-color: #2f81f7; flex: none; margin: 0; cursor: pointer; }
 .source-main { flex: 1; min-width: 0; cursor: pointer; }

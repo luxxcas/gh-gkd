@@ -18,7 +18,7 @@ DIST = ROOT / "dist"
 SECRETS = WORKSPACE / ".local" / "secrets" / "gh-gkd"
 SHARED = ["common.js", "content.js", "panel.js", "styles.css", "popup.html", "options.html"]
 VERSION = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))["version"]
-BETA = "2.1.0-beta2"
+BETA = "2.1.0-beta3"
 
 
 def sync_shared():

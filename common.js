@@ -16,13 +16,19 @@ var GHAccel = (() => {
   const PROBE_URL =
     "https://github.com/git-for-windows/git/releases/download/" +
     "v2.50.0.windows.1/PortableGit-2.50.0-64-bit.7z.exe";
-  const PROBE_SAMPLE_TARGET = 1024 * 1024;
-  const PROBE_ROUNDS = 2;
-  const PROBE_TIMEOUT_MS = 15000;
+  // Fixed-window steady-state sampling: equal 2 s window per source after a 0.25 s
+  // warm-up (TCP slow start / proxy connect), 2 MB cap so fast links save traffic,
+  // 6 s hard deadline so a dead source cannot stall the whole test.
+  const PROBE_WARMUP_MS = 250;
+  const PROBE_WINDOW_MS = 2000;
+  const PROBE_MAX_BYTES = 2 * 1024 * 1024;
+  const PROBE_MIN_BYTES = 4 * 1024;
+  const PROBE_TIMEOUT_MS = 6000;
+  const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
-  // Random offsets prevent proxy caches from serving the same cached slice to every source.
+  // Random offsets in a wide spread prevent proxy caches from serving a hot slice.
   function probeRange(bytes) {
-    const offset = 1024 * 1024 + Math.floor(Math.random() * 16 * 1024 * 1024);
+    const offset = 1024 * 1024 + Math.floor(Math.random() * 32 * 1024 * 1024);
     return "bytes=" + offset + "-" + (offset + bytes - 1);
   }
 
@@ -188,6 +194,13 @@ var GHAccel = (() => {
       : (bps / 1024).toFixed(0) + " KB/s";
   }
 
+  function formatBytes(bytes) {
+    if (!bytes || bytes <= 0) return "--";
+    return bytes >= 1024 * 1024
+      ? (bytes / (1024 * 1024)).toFixed(1) + " MB"
+      : Math.max(1, Math.round(bytes / 1024)) + " KB";
+  }
+
   function formatTime(iso) {
     if (!iso) return "尚未测速";
     const d = new Date(iso);
@@ -210,9 +223,12 @@ var GHAccel = (() => {
     BUILTIN_SOURCES,
     ACTIONS,
     PROBE_URL,
-    PROBE_SAMPLE_TARGET,
-    PROBE_ROUNDS,
+    PROBE_WARMUP_MS,
+    PROBE_WINDOW_MS,
+    PROBE_MAX_BYTES,
+    PROBE_MIN_BYTES,
     PROBE_TIMEOUT_MS,
+    PROBE_RANGE_SPAN,
     probeRange,
     defaultSettings,
     normalizeSource,
@@ -223,6 +239,7 @@ var GHAccel = (() => {
     detectGithubDownload,
     buildAcceleratedUrl,
     formatSpeed,
+    formatBytes,
     formatTime,
     fileNameFromUrl
   };

@@ -56,13 +56,18 @@ assert.equal(migrated.action, "open-copy");
 assert.equal(migrated.selectedId, "hk.gh-proxy.org");
 assert.equal(A.normalizeSettings({ selected: ["cdn.gh-proxy.org", "hk.gh-proxy.org"], strategy: "order" }).selectedId, "cdn.gh-proxy.org");
 
-// Probe ranges
-assert.equal(A.PROBE_ROUNDS, 2);
-assert.equal(A.PROBE_TIMEOUT_MS, 15000);
-const r1 = A.probeRange(A.PROBE_SAMPLE_TARGET);
+// Fixed-window steady-state probe parameters
+assert.equal(A.PROBE_WARMUP_MS, 250);
+assert.equal(A.PROBE_WINDOW_MS, 2000);
+assert.equal(A.PROBE_MAX_BYTES, 2 * 1024 * 1024);
+assert.equal(A.PROBE_MIN_BYTES, 4 * 1024);
+assert.equal(A.PROBE_TIMEOUT_MS, 6000);
+// Worst case: 5 sources x 6 s hard deadline = 30 s (vs 150 s previously).
+assert.ok(A.PROBE_TIMEOUT_MS * 5 <= 30000);
+const r1 = A.probeRange(A.PROBE_RANGE_SPAN);
 assert.match(r1, /^bytes=(\d+)-(\d+)$/);
 const [s1, e1] = r1.slice(6).split("-").map(Number);
-assert.equal(e1 - s1 + 1, A.PROBE_SAMPLE_TARGET);
+assert.equal(e1 - s1 + 1, A.PROBE_RANGE_SPAN);
 assert.ok(s1 >= 1024 * 1024);
 
 // Sorting and auto-pick (speed desc)
@@ -85,6 +90,8 @@ assert.equal(A.pickBestSource(sources, { results: { "b.example.com": results["b.
 // Formatting
 assert.equal(A.formatSpeed(6.41 * 1024 * 1024), "6.41 MB/s");
 assert.equal(A.formatSpeed(750 * 1024), "750 KB/s");
+assert.equal(A.formatBytes(1536 * 1024), "1.5 MB");
+assert.equal(A.formatBytes(92 * 1024), "92 KB");
 assert.equal(A.fileNameFromUrl(original + "?token=abc"), "app.zip");
 
 console.log("core tests passed");

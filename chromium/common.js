@@ -18,12 +18,12 @@ var GHAccel = (() => {
     "v2.50.0.windows.1/PortableGit-2.50.0-64-bit.7z.exe";
   // Fixed-window steady-state sampling: equal 2 s window per source after a 0.25 s
   // warm-up (TCP slow start / proxy connect), 2 MB cap so fast links save traffic,
-  // 6 s hard deadline so a dead source cannot stall the whole test.
+  // 9 s hard deadline so a dead source cannot stall the whole test.
   const PROBE_WARMUP_MS = 250;
   const PROBE_WINDOW_MS = 2000;
   const PROBE_MAX_BYTES = 2 * 1024 * 1024;
   const PROBE_MIN_BYTES = 4 * 1024;
-  const PROBE_TIMEOUT_MS = 6000;
+  const PROBE_TIMEOUT_MS = 9000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
   // Random offsets in a wide spread prevent proxy caches from serving a hot slice.

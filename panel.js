@@ -13,11 +13,19 @@
 
   const $ = (id) => document.getElementById(id);
   const send = (message) => browser.runtime.sendMessage(message).catch(() => null);
-  let state = { settings: defaultSettings(), speedtest: null, history: [], testing: false };
+  let state = {
+    settings: defaultSettings(),
+    speedtest: null,
+    history: [],
+    testing: false,
+    testingId: null,
+    testingDone: new Set()
+  };
 
   async function load() {
+    const { testingId, testingDone } = state;
     const next = await send({ type: "GET_STATE" });
-    if (next) state = next;
+    if (next) state = { ...next, testingId, testingDone };
     render();
   }
 
@@ -89,20 +97,33 @@
       metric.className = "source-metric";
       const speed = document.createElement("strong");
       const detail = document.createElement("span");
-      if (result && result.status === "ok") {
-        speed.textContent = formatSpeed(result.speedBps);
+      if (state.testing && source.id === state.testingId) {
+        const spin = document.createElement("div");
+        spin.className = "spinner";
+        spin.setAttribute("aria-label", "测速中");
+        detail.textContent = "测速中";
+        metric.append(spin, detail);
+      } else if (state.testing && !state.testingDone.has(source.id)) {
+        speed.className = "muted";
+        speed.textContent = "--";
+        detail.textContent = "等待中";
+        metric.append(speed, detail);
+      } else if (result && result.status === "ok") {
+        speed.textContent = (result.approximate ? "≈ " : "") + formatSpeed(result.speedBps);
         detail.textContent = formatBytes(result.bytes);
         metric.title = "稳态测速 " + (result.durationMs / 1000).toFixed(1) + "s · 采样 " + formatBytes(result.bytes);
+        metric.append(speed, detail);
       } else if (result) {
         speed.className = "error";
         speed.textContent = "失败";
         detail.textContent = result.error || "连接失败";
+        metric.append(speed, detail);
       } else {
         speed.className = "muted";
         speed.textContent = "未测速";
         detail.textContent = "";
+        metric.append(speed, detail);
       }
-      metric.append(speed, detail);
 
       const del = document.createElement("button");
       del.className = "del-btn";
@@ -304,23 +325,41 @@
     });
 
     browser.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.type === "SPEEDTEST_PROGRESS") {
+      if (!msg) return;
+      if (msg.type === "SPEEDTEST_PROGRESS") {
+        state.testing = true;
+        state.testingId = msg.id;
         setStatus("测速中 " + msg.index + "/" + msg.total + " · " + msg.id);
+        renderSources();
+      } else if (msg.type === "SPEEDTEST_RESULT") {
+        if (!state.speedtest) state.speedtest = { results: {}, measuredAt: null };
+        if (!state.speedtest.results) state.speedtest.results = {};
+        state.speedtest.results[msg.id] = msg.result;
+        state.testingDone.add(msg.id);
+        renderSources();
       }
     });
 
     async function runTest() {
       if (state.testing) return;
       state.testing = true;
-      setStatus("测速中…");
+      state.testingId = null;
+      state.testingDone = new Set();
+      setStatus("开始测速…");
       renderSummary();
+      renderSources();
       const res = await send({ type: "RUN_SPEEDTEST" });
       state.testing = false;
+      state.testingId = null;
+      state.testingDone = new Set();
       if (res && res.speedtest) {
         const winner = res.settings && res.settings.selectedId;
         const record = winner && res.speedtest.results[winner];
         const metric = record && record.status === "ok" ? formatSpeed(record.speedBps) : null;
-        setStatus(metric ? "已优选 " + winner + "（" + metric + "）" : "无可用源，请检查网络", !metric);
+        setStatus(
+          metric ? "已优选 " + winner + "（" + metric + "）" : "全部超时 · 可检查代理分流或稍后重试",
+          !metric
+        );
       } else {
         setStatus("测速失败，请重试", true);
       }

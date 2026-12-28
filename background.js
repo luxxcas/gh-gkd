@@ -117,6 +117,7 @@
           if (done) break;
           const now = performance.now();
           if (firstAt === null) firstAt = now;
+          endedAt = now;
           if (warmupDoneAt === null) {
             warmupBytes += value.byteLength;
             if (now - firstAt >= PROBE_WARMUP_MS || warmupBytes >= 256 * 1024) {
@@ -130,7 +131,6 @@
             break;
           }
           measuredBytes += value.byteLength;
-          endedAt = now;
           if (measuredBytes >= PROBE_MAX_BYTES) {
             await reader.cancel();
             break;
@@ -141,16 +141,29 @@
       } finally {
         try { reader.releaseLock(); } catch (_) {}
       }
-      if (warmupDoneAt === null || measuredBytes < PROBE_MIN_BYTES) {
-        throw readError || (controller.signal.aborted ? new Error("超时") : new Error("样本不足"));
+      // A slow-but-working link may hit the deadline mid-window: still report its speed.
+      if (warmupDoneAt !== null && measuredBytes >= PROBE_MIN_BYTES) {
+        const elapsedMs = Math.max(1, endedAt - warmupDoneAt);
+        return {
+          status: "ok",
+          speedBps: (measuredBytes / elapsedMs) * 1000,
+          bytes: measuredBytes,
+          durationMs: Math.round(elapsedMs)
+        };
       }
-      const elapsedMs = Math.max(1, endedAt - warmupDoneAt);
-      return {
-        status: "ok",
-        speedBps: (measuredBytes / elapsedMs) * 1000,
-        bytes: measuredBytes,
-        durationMs: Math.round(elapsedMs)
-      };
+      if (firstAt !== null && warmupBytes + measuredBytes >= PROBE_MIN_BYTES) {
+        const end = readError && readError.name === "AbortError" ? performance.now() : endedAt;
+        const elapsedMs = Math.max(1, end - firstAt);
+        const bytes = warmupBytes + measuredBytes;
+        return {
+          status: "ok",
+          speedBps: (bytes / elapsedMs) * 1000,
+          bytes,
+          durationMs: Math.round(elapsedMs),
+          approximate: true
+        };
+      }
+      throw readError || (controller.signal.aborted ? new Error("超时") : new Error("样本不足"));
     } catch (err) {
       return { status: "error", error: errorText(err) };
     } finally {
@@ -175,6 +188,11 @@
           id: source.id
         }).catch(() => {});
         results[source.id] = await measureSource(source);
+        browser.runtime.sendMessage({
+          type: "SPEEDTEST_RESULT",
+          id: source.id,
+          result: results[source.id]
+        }).catch(() => {});
       }
       const speedtest = { results, measuredAt: new Date().toISOString(), probeUrl: PROBE_URL };
       await browser.storage.local.set({ speedtest });

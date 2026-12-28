@@ -61,9 +61,9 @@ assert.equal(A.PROBE_WARMUP_MS, 250);
 assert.equal(A.PROBE_WINDOW_MS, 2000);
 assert.equal(A.PROBE_MAX_BYTES, 2 * 1024 * 1024);
 assert.equal(A.PROBE_MIN_BYTES, 4 * 1024);
-assert.equal(A.PROBE_TIMEOUT_MS, 6000);
-// Worst case: 5 sources x 6 s hard deadline = 30 s (vs 150 s previously).
-assert.ok(A.PROBE_TIMEOUT_MS * 5 <= 30000);
+assert.equal(A.PROBE_TIMEOUT_MS, 9000);
+// Worst case: 5 sources x 9 s hard deadline = 45 s (vs 150 s originally).
+assert.ok(A.PROBE_TIMEOUT_MS * 5 <= 45000);
 const r1 = A.probeRange(A.PROBE_RANGE_SPAN);
 assert.match(r1, /^bytes=(\d+)-(\d+)$/);
 const [s1, e1] = r1.slice(6).split("-").map(Number);

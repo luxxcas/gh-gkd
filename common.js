@@ -2,12 +2,21 @@
 var GHAccel = (() => {
   "use strict";
 
+  const DIRECT_SOURCE = {
+    id: "github.com",
+    prefix: "",
+    note: "GitHub 官方直链（不加速）",
+    builtin: true,
+    direct: true
+  };
+
   const BUILTIN_SOURCES = [
     { id: "hk.gh-proxy.org", prefix: "https://hk.gh-proxy.org/", note: "香港国内优化节点", builtin: true },
     { id: "cdn.gh-proxy.org", prefix: "https://cdn.gh-proxy.org/", note: "Fastly CDN 节点", builtin: true },
     { id: "edgeone.gh-proxy.org", prefix: "https://edgeone.gh-proxy.org/", note: "腾讯云 EdgeOne 节点", builtin: true },
     { id: "v4.gh-proxy.org", prefix: "https://v4.gh-proxy.org/", note: "Cloudflare v4 节点", builtin: true },
-    { id: "gh-proxy.org", prefix: "https://gh-proxy.org/", note: "官方主站（兜底）", builtin: true }
+    { id: "gh-proxy.org", prefix: "https://gh-proxy.org/", note: "GH-Proxy 主节点", builtin: true },
+    { ...DIRECT_SOURCE }
   ];
 
   const ACTIONS = ["open-copy", "open", "copy"];
@@ -54,12 +63,16 @@ var GHAccel = (() => {
       action: "open-copy",
       selectedId: BUILTIN_SOURCES[0].id,
       sources: BUILTIN_SOURCES.map((s) => ({ ...s })),
-      sortMode: "manual"
+      sortMode: "manual",
+      schema: 2
     };
   }
 
   function normalizeSource(raw) {
     if (!raw) return null;
+    if (typeof raw === "object" && raw.direct === true && raw.id === DIRECT_SOURCE.id) {
+      return { ...DIRECT_SOURCE };
+    }
     const text = (typeof raw === "string" ? raw : raw.prefix || raw.id || "").trim();
     if (!text) return null;
     const candidate = /^https?:\/\//i.test(text) ? text : "https://" + text;
@@ -102,6 +115,8 @@ var GHAccel = (() => {
         return true;
       });
       if (parsed.length) sources = parsed;
+      // Migrate older settings: add the direct-link comparison option once.
+      if (raw.schema !== 2 && !sources.some((s) => s.direct)) sources.push({ ...DIRECT_SOURCE });
     }
 
     let selectedId = typeof raw.selectedId === "string" ? raw.selectedId : "";
@@ -125,7 +140,8 @@ var GHAccel = (() => {
       action,
       selectedId,
       sources,
-      sortMode: raw.sortMode === "speed" ? "speed" : "manual"
+      sortMode: raw.sortMode === "speed" ? "speed" : "manual",
+      schema: 2
     };
   }
 
@@ -199,7 +215,8 @@ var GHAccel = (() => {
 
   function buildAcceleratedUrl(originalUrl, settings) {
     const source = (settings.sources || []).find((s) => s.id === settings.selectedId);
-    return source ? source.prefix + originalUrl : null;
+    if (!source) return null;
+    return source.direct ? originalUrl : source.prefix + originalUrl;
   }
 
   function formatSpeed(bps) {
@@ -207,13 +224,6 @@ var GHAccel = (() => {
     return bps >= 1024 * 1024
       ? (bps / (1024 * 1024)).toFixed(2) + " MB/s"
       : (bps / 1024).toFixed(0) + " KB/s";
-  }
-
-  function formatBytes(bytes) {
-    if (!bytes || bytes <= 0) return "--";
-    return bytes >= 1024 * 1024
-      ? (bytes / (1024 * 1024)).toFixed(1) + " MB"
-      : Math.max(1, Math.round(bytes / 1024)) + " KB";
   }
 
   function formatTime(iso) {
@@ -236,6 +246,7 @@ var GHAccel = (() => {
 
   return {
     BUILTIN_SOURCES,
+    DIRECT_SOURCE,
     ACTIONS,
     PROBE_URL,
     PROBE_WARMUP_MS,
@@ -258,7 +269,6 @@ var GHAccel = (() => {
     detectGithubDownload,
     buildAcceleratedUrl,
     formatSpeed,
-    formatBytes,
     formatTime,
     fileNameFromUrl
   };

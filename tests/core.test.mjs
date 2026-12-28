@@ -43,11 +43,19 @@ assert.equal(A.normalizeSource("not a domain"), null);
 const def = A.defaultSettings();
 assert.equal(def.action, "open-copy");
 assert.equal(def.selectedId, "hk.gh-proxy.org");
-assert.equal(def.sources.length, 5);
+assert.equal(def.sources.length, 6);
 const original = "https://github.com/owner/repo/releases/download/v1/app.zip";
 assert.equal(A.buildAcceleratedUrl(original, def), "https://hk.gh-proxy.org/" + original);
 assert.equal(A.buildAcceleratedUrl(original, { ...def, selectedId: "cdn.gh-proxy.org" }), "https://cdn.gh-proxy.org/" + original);
+assert.equal(A.buildAcceleratedUrl(original, { ...def, selectedId: "github.com" }), original);
 assert.equal(A.buildAcceleratedUrl(original, { ...def, selectedId: "missing" }), null);
+assert.equal(A.normalizeSource("github.com"), null);
+assert.equal(A.normalizeSource({ id: "github.com", direct: true }).direct, true);
+// Old settings migrate to include the direct-link option once, then deletions stick.
+const migratedDirect = A.normalizeSettings({ sources: [{ prefix: "https://my-proxy.example.com/" }] });
+assert.equal(migratedDirect.sources.filter((s) => s.direct).length, 1);
+const afterDelete = A.normalizeSettings({ ...migratedDirect, sources: migratedDirect.sources.filter((s) => !s.direct) });
+assert.equal(afterDelete.sources.filter((s) => s.direct).length, 0);
 
 // v1 -> v2 migration
 const speedtest = { results: { "cdn.gh-proxy.org": { status: "ok", speedBps: 5 * 1024 * 1024 }, "hk.gh-proxy.org": { status: "ok", speedBps: 6 * 1024 * 1024 } } };
@@ -102,8 +110,6 @@ assert.equal(A.pickBestSource(sources, { results: { "b.example.com": results["b.
 // Formatting
 assert.equal(A.formatSpeed(6.41 * 1024 * 1024), "6.41 MB/s");
 assert.equal(A.formatSpeed(750 * 1024), "750 KB/s");
-assert.equal(A.formatBytes(1536 * 1024), "1.5 MB");
-assert.equal(A.formatBytes(92 * 1024), "92 KB");
 assert.equal(A.fileNameFromUrl(original + "?token=abc"), "app.zip");
 
 console.log("core tests passed");

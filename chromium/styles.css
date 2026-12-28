@@ -87,11 +87,14 @@ button:disabled { opacity: .55; cursor: default; }
 .source-metric strong.muted { color: #8c959f; font-size: 11px; font-weight: 500; }
 .source-metric span { display: block; font-size: 10px; color: #656d76; white-space: nowrap; }
 .source-metric .error { color: #cf222e; }
+.metric-inline { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-height: 18px; }
+.metric-inline span { font-size: 10px; color: #656d76; white-space: nowrap; }
 .spinner {
-  display: inline-block; width: 13px; height: 13px; margin: 2px 0 0;
+  display: inline-block; width: 13px; height: 13px; margin: 0; flex: none;
   border: 2px solid #b6d7ff; border-top-color: #2f81f7; border-radius: 50%;
   animation: ggkd-spin .7s linear infinite;
 }
+.spinner.is-waiting { border-color: #eaeef2; border-top-color: #d0d7de; animation: none; }
 @keyframes ggkd-spin { to { transform: rotate(360deg); } }
 .del-btn { border: 0; background: none; color: #8c959f; font-size: 14px; line-height: 1; padding: 2px 3px; flex: none; }
 .del-btn:hover { color: #cf222e; background: none; }

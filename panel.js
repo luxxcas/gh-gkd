@@ -6,7 +6,6 @@
     defaultSettings,
     sortSources,
     formatSpeed,
-    formatBytes,
     formatTime,
     fileNameFromUrl
   } = GHAccel;
@@ -97,23 +96,20 @@
       metric.className = "source-metric";
       const speed = document.createElement("strong");
       const detail = document.createElement("span");
-      if (state.testing && source.id === state.testingId) {
+      if (state.testing && (source.id === state.testingId || !state.testingDone.has(source.id))) {
+        const measuring = source.id === state.testingId;
+        const inline = document.createElement("div");
+        inline.className = "metric-inline";
+        const label = document.createElement("span");
+        label.textContent = measuring ? "测速中" : "等待中";
         const spin = document.createElement("div");
-        spin.className = "spinner";
-        spin.setAttribute("aria-label", "测速中");
-        detail.textContent = "测速中";
-        metric.append(spin, detail);
-      } else if (state.testing && !state.testingDone.has(source.id)) {
-        speed.className = "muted";
-        speed.textContent = "--";
-        detail.textContent = "等待中";
-        metric.append(speed, detail);
+        spin.className = "spinner" + (measuring ? "" : " is-waiting");
+        spin.setAttribute("aria-label", label.textContent);
+        inline.append(label, spin);
+        metric.appendChild(inline);
       } else if (result && result.status === "ok") {
         speed.textContent = (result.approximate ? "≈ " : "") + formatSpeed(result.speedBps);
-        detail.textContent = formatBytes(result.bytes);
-        metric.title = "测 " + (result.rounds || 1) + " 轮取中位 · 采样 " + formatBytes(result.bytes) +
-          (result.spread ? " · 波动 " + result.spread + " 倍" : "");
-        metric.append(speed, detail);
+        metric.append(speed);
       } else if (result) {
         speed.className = "error";
         speed.textContent = "失败";
@@ -122,8 +118,7 @@
       } else {
         speed.className = "muted";
         speed.textContent = "未测速";
-        detail.textContent = "";
-        metric.append(speed, detail);
+        metric.append(speed);
       }
 
       const del = document.createElement("button");

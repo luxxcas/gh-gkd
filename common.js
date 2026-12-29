@@ -53,33 +53,23 @@ var GHAccel = (() => {
       "1.143.17232/codium-1.143.17232-el8.x86_64.rpm"
   ];
   const PROBE_URL = PROBE_URLS[0];
-  // Smart adaptive speedtest: separate the cheap parallelizable question
-  // ("can I connect?") from the expensive serial one ("how fast is it?"):
-  //   Stage 0 (ping):  parallel <=1 KB reachability check for all sources (~1.8 s),
-  //                    never used for speed ranking so parallelism cannot bias it.
-  //   Stage 1 (screen): serial equal-budget adaptive window on reachable sources
-  //                    (stop at >=500 ms AND >=256 KB, cap 1200 ms / 1 MB).
-  //   Stage 2 (verify): failed sources get a cheap parallel re-ping and, if back,
-  //                    a deep 7 s budget equal to manual single-source test; close
-  //                    top contenders get one confirmation round.
-  //   Degraded guard: >=half failed skips winner confirmation and shortens retries.
-  const PROBE_PING_BYTES = 1024;
-  const PROBE_PING_TIMEOUT_MS = 1800;
-  const PROBE_PING_DEGRADED_MS = 1200;
-  const PROBE_WARMUP_MS = 150;
-  const PROBE_MIN_WINDOW_MS = 500;
-  const PROBE_MAX_WINDOW_MS = 1200;
-  const PROBE_TARGET_BYTES = 256 * 1024;
-  const PROBE_MAX_BYTES = 1024 * 1024;
-  const PROBE_MIN_BYTES = 32 * 1024;
-  const PROBE_ROUNDS_MAX = 4;
-  const PROBE_CONVERGE_RATIO = 1.6;
-  const PROBE_SCREEN_TIMEOUT_MS = 2500;
-  const PROBE_RETRY_TIMEOUT_MS = 7000;
-  const PROBE_DEGRADED_RETRY_MS = 4500;
-  const PROBE_TIMEOUT_MS = PROBE_RETRY_TIMEOUT_MS; // manual single-source budget
-  const PROBE_RETRY_TOTAL_MS = 18000;
-  const PROBE_TOTAL_BUDGET_MS = 40000;
+  // Byte-based steady-state sampling, identical for global and single-source tests:
+  //   TCP slow start / proxy ramp-up makes the first ~1 MB far slower than the
+  //   sustained rate (real measurement: 0.8 MB/s for first 1 MB vs 4 MB/s for the
+  //   next 2 MB). Time-based short windows mistake ramp-up for steady throughput
+  //   and underestimate fast links by 5-10x. Discard a byte-based 1 MB warmup,
+  //   then time the next fixed 2 MB sample — scale-invariant from 1 to 20 MB/s.
+  //   All sources run serially with a short pause; no parallel burst can trigger
+  //   bandwidth/proxy throttling or distort the comparison.
+  const PROBE_WARMUP_BYTES = 1024 * 1024;
+  const PROBE_SAMPLE_BYTES = 2 * 1024 * 1024;
+  const PROBE_MIN_BYTES = 128 * 1024;
+  const PROBE_ROUNDS_MAX = 3;
+  const PROBE_CONVERGE_RATIO = 1.5;
+  const PROBE_ROUND_TIMEOUT_MS = 4000;
+  const PROBE_TIMEOUT_MS = 7000; // per-source budget, identical for global & manual
+  const PROBE_INTER_SOURCE_PAUSE_MS = 200;
+  const PROBE_TOTAL_BUDGET_MS = 55000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
   // Cold random offset for every round, shared across all sources in one test run.
@@ -383,22 +373,14 @@ var GHAccel = (() => {
     PROBE_URLS,
     randomProbeOffset,
     newProbePlan,
-    PROBE_PING_BYTES,
-    PROBE_PING_TIMEOUT_MS,
-    PROBE_PING_DEGRADED_MS,
-    PROBE_WARMUP_MS,
-    PROBE_MIN_WINDOW_MS,
-    PROBE_MAX_WINDOW_MS,
-    PROBE_TARGET_BYTES,
-    PROBE_MAX_BYTES,
+    PROBE_WARMUP_BYTES,
+    PROBE_SAMPLE_BYTES,
     PROBE_MIN_BYTES,
     PROBE_ROUNDS_MAX,
     PROBE_CONVERGE_RATIO,
-    PROBE_SCREEN_TIMEOUT_MS,
-    PROBE_RETRY_TIMEOUT_MS,
-    PROBE_DEGRADED_RETRY_MS,
+    PROBE_ROUND_TIMEOUT_MS,
     PROBE_TIMEOUT_MS,
-    PROBE_RETRY_TOTAL_MS,
+    PROBE_INTER_SOURCE_PAUSE_MS,
     PROBE_TOTAL_BUDGET_MS,
     PROBE_RANGE_SPAN,
     probeRange,

@@ -102,24 +102,17 @@ assert.equal(migrated.action, "open-copy");
 assert.equal(migrated.selectedId, "hk.gh-proxy.org");
 assert.equal(A.normalizeSettings({ selected: ["cdn.gh-proxy.org", "hk.gh-proxy.org"], strategy: "order" }).selectedId, "cdn.gh-proxy.org");
 
-// Adaptive multi-round steady-state probe parameters
-assert.equal(A.PROBE_PING_BYTES, 1024);
-assert.equal(A.PROBE_PING_TIMEOUT_MS, 1800);
-assert.equal(A.PROBE_PING_DEGRADED_MS, 1200);
-assert.equal(A.PROBE_WARMUP_MS, 150);
-assert.equal(A.PROBE_MIN_WINDOW_MS, 500);
-assert.equal(A.PROBE_MAX_WINDOW_MS, 1200);
-assert.equal(A.PROBE_TARGET_BYTES, 256 * 1024);
-assert.equal(A.PROBE_MAX_BYTES, 1024 * 1024);
-assert.equal(A.PROBE_MIN_BYTES, 32 * 1024);
-assert.equal(A.PROBE_ROUNDS_MAX, 4);
-assert.equal(A.PROBE_CONVERGE_RATIO, 1.6);
-assert.equal(A.PROBE_SCREEN_TIMEOUT_MS, 2500);
-assert.equal(A.PROBE_RETRY_TIMEOUT_MS, 7000);
-assert.equal(A.PROBE_DEGRADED_RETRY_MS, 4500);
+// Byte-based steady-state probe parameters (single algorithm for global & manual)
+assert.equal(A.PROBE_WARMUP_BYTES, 1024 * 1024);
+assert.equal(A.PROBE_SAMPLE_BYTES, 2 * 1024 * 1024);
+assert.equal(A.PROBE_MIN_BYTES, 128 * 1024);
+assert.equal(A.PROBE_ROUNDS_MAX, 3);
+assert.equal(A.PROBE_CONVERGE_RATIO, 1.5);
+assert.equal(A.PROBE_ROUND_TIMEOUT_MS, 4000);
 assert.equal(A.PROBE_TIMEOUT_MS, 7000);
-assert.equal(A.PROBE_RETRY_TOTAL_MS, 18000);
-assert.equal(A.PROBE_TOTAL_BUDGET_MS, 40000);
+assert.equal(A.PROBE_INTER_SOURCE_PAUSE_MS, 200);
+assert.equal(A.PROBE_TOTAL_BUDGET_MS, 55000);
+assert.ok(A.PROBE_RANGE_SPAN >= A.PROBE_WARMUP_BYTES + A.PROBE_SAMPLE_BYTES);
 // Proper even-length median (no upward bias when two rounds differ).
 assert.equal(A.summarizeRounds([100, 400]).median, 250);
 assert.equal(A.summarizeRounds([100, 200, 400]).median, 200);
@@ -205,11 +198,10 @@ const svcCtx = {
 vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), svcCtx);
 const core = svcCtx.createGGKDCore(api);
 await core.handleMessage({ type: "RUN_SPEEDTEST" });
-const passWrites = writes.filter((w) => w.speedtest && w.speedtest.running && w.speedtest.phase === "screen");
+const passWrites = writes.filter((w) => w.speedtest && w.speedtest.running);
 assert.equal(passWrites.length, A.defaultSettings().sources.length);
 assert.ok(passWrites[0].speedtest.currentId);
 assert.equal(passWrites[passWrites.length - 1].speedtest.total, A.defaultSettings().sources.length);
-assert.ok(writes.some((w) => w.speedtest && w.speedtest.phase === "confirm"));
 const finalState = await core.handleMessage({ type: "GET_STATE" });
 assert.deepEqual(Object.keys(finalState.speedtest).sort(), ["measuredAt", "results"]);
 assert.equal(Object.keys(finalState.speedtest.results).length, A.defaultSettings().sources.length);
@@ -270,34 +262,26 @@ const del = await core.handleMessage({ type: "DELETE_SOURCE", id: beforeDelete.s
 assert.equal(del.ok, true);
 assert.equal(store.settings.selectedId, beforeDelete.sources[0].id);
 
-// Regression: early failures must not starve later sources, and failures get a
-// full-budget retry so global results agree with manual single-source tests.
-const retryStore = { settings: A.defaultSettings(), speedtest: null, history: [] };
-let retryCalls = 0;
-const retryApi = {
+// Regression: systemic outage (first 3 all fail, zero successes) stops early.
+const abortStore = { settings: A.defaultSettings(), speedtest: null, history: [] };
+let abortCalls = 0;
+const abortApi = {
   storage: {
-    get: async (d) => ({ ...d, ...retryStore }),
-    set: async (v) => Object.assign(retryStore, v)
+    get: async (d) => ({ ...d, ...abortStore }),
+    set: async (v) => Object.assign(abortStore, v)
   },
   setBadge: async () => {}, writeClipboard: async () => true,
-  keepAlive: () => {}, getVersion: () => "0.0.1-beta4", openUrl: () => {}, createMenu: () => {}
+  keepAlive: () => {}, getVersion: () => "0.0.1-beta7", openUrl: () => {}, createMenu: () => {}
 };
-const retryCtx = {
+const abortCtx = {
   GHAccel: A, performance, setTimeout, clearTimeout, AbortController, Uint8Array,
-  fetch: async (url, opts) => {
-    retryCalls++;
-    const host = url.split("/")[2];
-    const failedFirst = ["cdn.gh-proxy.org", "v4.gh-proxy.org", "hk.gh-proxy.org"].includes(host);
-    if (failedFirst && retryCalls <= 3) throw new Error("connect failed");
-    return { status: 206, ok: true, body: { getReader: fakeReader } };
-  }
+  fetch: async () => { abortCalls++; throw new Error("connect failed"); }
 };
-vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), retryCtx);
-const retryCore = retryCtx.createGGKDCore(retryApi);
-const retryRes = await retryCore.handleMessage({ type: "RUN_SPEEDTEST" });
-assert.equal(retryRes.aborted, undefined);
-assert.equal(Object.keys(retryRes.speedtest.results).length, A.defaultSettings().sources.length);
-assert.equal(retryRes.speedtest.results["cdn.gh-proxy.org"].status, "ok");
-assert.equal(retryRes.speedtest.results["hk.gh-proxy.org"].status, "ok");
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), abortCtx);
+const abortCore = abortCtx.createGGKDCore(abortApi);
+const abortRes = await abortCore.handleMessage({ type: "RUN_SPEEDTEST" });
+assert.equal(abortRes.aborted, true);
+assert.equal(Object.keys(abortRes.speedtest.results).length, 3);
+assert.equal(abortCalls, 3);
 
 console.log("core tests passed");

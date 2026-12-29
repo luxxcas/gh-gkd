@@ -1,6 +1,6 @@
 /* Chromium MV3 adapter: injects chrome APIs into the shared GGKD core. */
 "use strict";
-importScripts("version.js", "common.js", "core.js");
+importScripts("version.js", "common.js", "probe.js", "core.js");
 
 let offscreenPromise = null;
 let keepAliveTimer = null;

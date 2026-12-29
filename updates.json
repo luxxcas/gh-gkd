@@ -3,9 +3,9 @@
     "ggkd@luxxcas": {
       "updates": [
         {
-          "version": "0.0.1.14",
-          "update_link": "https://github.com/luxxcas/gh-gkd/releases/download/v0.0.1-beta14/ggkd-0.0.1-beta14-firefox.xpi",
-          "update_hash": "sha256:0950a2ce091e047ca8ff9bfe1c5c5b10d61d901e6141df1f7083ab12e1629d83",
+          "version": "0.0.1.15",
+          "update_link": "https://github.com/luxxcas/gh-gkd/releases/download/v0.0.1-beta15/ggkd-0.0.1-beta15-firefox.xpi",
+          "update_hash": "sha256:68cffec539c76042cc6010723ebaf86c3a1548f248a666910a6ede1338cfbc3f",
           "applications": {
             "gecko": {
               "strict_min_version": "142.0"

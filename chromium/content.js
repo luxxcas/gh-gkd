@@ -89,13 +89,16 @@
     close.className = "close";
     close.textContent = "×";
     close.setAttribute("aria-label", "关闭提示");
-    close.addEventListener("click", () => toastHost.remove());
-    box.append(content, close);
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
+    const dismissToast = () => {
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = null;
       if (toastHost) toastHost.remove();
       toastHost = null;
-    }, 3500);
+    };
+    close.addEventListener("click", dismissToast);
+    box.append(content, close);
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(dismissToast, 3500);
   }
 
   document.addEventListener("click", (event) => {

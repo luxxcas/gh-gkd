@@ -103,18 +103,26 @@ assert.equal(migrated.selectedId, "hk.gh-proxy.org");
 assert.equal(A.normalizeSettings({ selected: ["cdn.gh-proxy.org", "hk.gh-proxy.org"], strategy: "order" }).selectedId, "cdn.gh-proxy.org");
 
 // Adaptive multi-round steady-state probe parameters
-assert.equal(A.PROBE_WARMUP_MS, 200);
-assert.equal(A.PROBE_WINDOW_MS, 800);
+assert.equal(A.PROBE_PING_BYTES, 1024);
+assert.equal(A.PROBE_PING_TIMEOUT_MS, 1800);
+assert.equal(A.PROBE_PING_DEGRADED_MS, 1200);
+assert.equal(A.PROBE_WARMUP_MS, 150);
+assert.equal(A.PROBE_MIN_WINDOW_MS, 500);
+assert.equal(A.PROBE_MAX_WINDOW_MS, 1200);
+assert.equal(A.PROBE_TARGET_BYTES, 256 * 1024);
 assert.equal(A.PROBE_MAX_BYTES, 1024 * 1024);
-assert.equal(A.PROBE_MIN_BYTES, 16 * 1024);
-assert.equal(A.PROBE_ROUNDS_MAX, 3);
+assert.equal(A.PROBE_MIN_BYTES, 32 * 1024);
+assert.equal(A.PROBE_ROUNDS_MAX, 4);
 assert.equal(A.PROBE_CONVERGE_RATIO, 1.6);
-assert.equal(A.PROBE_ROUND_TIMEOUT_MS, 4500);
-assert.equal(A.PROBE_PASS_TIMEOUT_MS, 3500);
+assert.equal(A.PROBE_SCREEN_TIMEOUT_MS, 2500);
 assert.equal(A.PROBE_RETRY_TIMEOUT_MS, 7000);
+assert.equal(A.PROBE_DEGRADED_RETRY_MS, 4500);
 assert.equal(A.PROBE_TIMEOUT_MS, 7000);
-assert.equal(A.PROBE_RETRY_TOTAL_MS, 16000);
-assert.equal(A.PROBE_TOTAL_BUDGET_MS, 42000);
+assert.equal(A.PROBE_RETRY_TOTAL_MS, 18000);
+assert.equal(A.PROBE_TOTAL_BUDGET_MS, 40000);
+// Proper even-length median (no upward bias when two rounds differ).
+assert.equal(A.summarizeRounds([100, 400]).median, 250);
+assert.equal(A.summarizeRounds([100, 200, 400]).median, 200);
 
 // Median + convergence resist jitter/stalls
 const stable = A.summarizeRounds([1.0, 1.25, 1.4].map((x) => x * 1024 * 1024));
@@ -197,7 +205,7 @@ const svcCtx = {
 vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), svcCtx);
 const core = svcCtx.createGGKDCore(api);
 await core.handleMessage({ type: "RUN_SPEEDTEST" });
-const passWrites = writes.filter((w) => w.speedtest && w.speedtest.running && w.speedtest.phase === "measure");
+const passWrites = writes.filter((w) => w.speedtest && w.speedtest.running && w.speedtest.phase === "screen");
 assert.equal(passWrites.length, A.defaultSettings().sources.length);
 assert.ok(passWrites[0].speedtest.currentId);
 assert.equal(passWrites[passWrites.length - 1].speedtest.total, A.defaultSettings().sources.length);

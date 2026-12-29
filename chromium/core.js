@@ -11,15 +11,21 @@ function createGGKDCore(api) {
   const {
     PROBE_URLS,
     newProbePlan,
+    PROBE_PING_BYTES,
+    PROBE_PING_TIMEOUT_MS,
+    PROBE_PING_DEGRADED_MS,
     PROBE_WARMUP_MS,
-    PROBE_WINDOW_MS,
+    PROBE_MIN_WINDOW_MS,
+    PROBE_MAX_WINDOW_MS,
+    PROBE_TARGET_BYTES,
     PROBE_MAX_BYTES,
     PROBE_MIN_BYTES,
     PROBE_ROUNDS_MAX,
-    PROBE_ROUND_TIMEOUT_MS,
-    PROBE_TIMEOUT_MS,
-    PROBE_PASS_TIMEOUT_MS,
+    PROBE_CONVERGE_RATIO,
+    PROBE_SCREEN_TIMEOUT_MS,
     PROBE_RETRY_TIMEOUT_MS,
+    PROBE_DEGRADED_RETRY_MS,
+    PROBE_TIMEOUT_MS,
     PROBE_RETRY_TOTAL_MS,
     PROBE_TOTAL_BUDGET_MS,
     PROBE_RANGE_SPAN,
@@ -203,12 +209,20 @@ function createGGKDCore(api) {
           if (now - firstAt >= PROBE_WARMUP_MS || warmupBytes >= 128 * 1024) warmupDoneAt = now;
           continue;
         }
-        if (now - warmupDoneAt >= PROBE_WINDOW_MS && measuredBytes >= PROBE_MIN_BYTES) {
-          endedAt = warmupDoneAt + PROBE_WINDOW_MS;
+        measuredBytes += value.byteLength;
+        endedAt = now;
+        const winMs = now - warmupDoneAt;
+        // Data-driven stop: fast links finish at >=500 ms & >=256 KB, while slow
+        // links get up to 1200 ms to accumulate enough bytes for a stable rate.
+        if (winMs >= PROBE_MAX_WINDOW_MS && measuredBytes >= PROBE_MIN_BYTES) {
+          endedAt = warmupDoneAt + PROBE_MAX_WINDOW_MS;
           await reader.cancel();
           break;
         }
-        measuredBytes += value.byteLength;
+        if (winMs >= PROBE_MIN_WINDOW_MS && measuredBytes >= PROBE_TARGET_BYTES) {
+          await reader.cancel();
+          break;
+        }
         if (measuredBytes >= PROBE_MAX_BYTES) {
           await reader.cancel();
           break;
@@ -231,18 +245,18 @@ function createGGKDCore(api) {
     throw readError || new Error("样本不足");
   }
 
-  /** Serial short rounds with early convergence; median resists jitter and stalls. */
-  async function measureSource(source, plan, budgetMs) {
+  /** Deep verification: adaptive rounds with proper median, shared by global and manual tests. */
+  async function deepMeasure(source, plan, startIndex, budgetMs) {
     const budgetEnd = performance.now() + Math.min(PROBE_TIMEOUT_MS, budgetMs || PROBE_TIMEOUT_MS);
     const rounds = [];
     let lastError = null;
-    for (let i = 0; i < PROBE_ROUNDS_MAX; i++) {
+    for (let i = 0; i < 3; i++) {
       const remaining = budgetEnd - performance.now();
       if (remaining <= 500) break;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.min(PROBE_ROUND_TIMEOUT_MS, remaining));
+      const timer = setTimeout(() => controller.abort(), Math.min(PROBE_SCREEN_TIMEOUT_MS, remaining));
       try {
-        rounds.push(await measureRound(source, plan, i, controller.signal));
+        rounds.push(await measureRound(source, plan, (startIndex + i) % plan.offsets.length, controller.signal));
         const summary = summarizeRounds(rounds.map((r) => r.speedBps));
         if (summary && summary.converged) break;
       } catch (err) {
@@ -284,9 +298,42 @@ function createGGKDCore(api) {
     }
   }
 
+  /** Cheap parallel reachability check (<=1 KB); never used to rank speed. */
+  async function probeReach(source, plan, roundIndex, timeoutMs) {
+    const offset = plan.offsets[roundIndex % plan.offsets.length];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(source.prefix + plan.url, {
+        method: "GET",
+        headers: {
+          Range: probeRange(PROBE_PING_BYTES, offset),
+          "Cache-Control": "no-cache"
+        },
+        cache: "no-store",
+        signal: controller.signal
+      });
+      if (response.status !== 206 && !response.ok) return false;
+      if (!response.body) return false;
+      const reader = response.body.getReader();
+      try {
+        const { done, value } = await reader.read();
+        return !done && !!(value && value.byteLength);
+      } finally {
+        try { reader.cancel(); } catch (_) {}
+        try { reader.releaseLock(); } catch (_) {}
+      }
+    } catch (_) {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
-   * Fair 3-phase speedtest; progress is persisted after every source so reopening
-   * the popup mid-test restores finished results and the active spinner.
+   * Smart speedtest: parallel reachability + serial throughput + deep verification
+   * only where the selection decision is uncertain. Progress is persisted after
+   * every source so reopening the popup mid-test restores finished results.
    */
   async function runSpeedTest() {
     const state = await getState();
@@ -306,65 +353,81 @@ function createGGKDCore(api) {
       }
     });
     try {
-      // Pass 1: one equal-budget attempt per source, close together in time.
-      // Never let a slow early source eat the budget of later sources.
-      let successes = 0;
-      let consecutiveFails = 0;
+      // Stage 0: parallel <=1 KB reachability check. Dead links cost ~1.8 s total
+      // instead of serial timeouts, and parallelism never touches speed numbers.
+      await setBadge("探", "GGKD · 正在探测可用源");
+      const reach = await Promise.all(
+        sources.map((s) => probeReach(s, plan, 0, PROBE_PING_TIMEOUT_MS))
+      );
       for (let i = 0; i < sources.length; i++) {
-        if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
-        const source = sources[i];
-        await persist(source.id, i + 1, sources.length, "measure");
-        await setBadge(String(i + 1), "GGKD · 测速中 " + (i + 1) + "/" + sources.length);
-        const r = await probeOnce(source, plan, 0, PROBE_PASS_TIMEOUT_MS);
-        if (r.ok) {
-          results[source.id] = { status: "ok", speedBps: r.speedBps };
-          samples[source.id] = [r.speedBps];
-          successes++;
-          consecutiveFails = 0;
-        } else {
-          results[source.id] = { status: "error", error: r.error };
-          consecutiveFails++;
+        if (!reach[i]) {
+          results[sources[i].id] = { status: "error", error: "超时" };
+          samples[sources[i].id] = [];
         }
       }
-      // Systemic outage: stop early instead of spending another minute on dead links.
-      if (!successes && consecutiveFails >= 3) {
+      const reachable = sources.filter((_, i) => reach[i]);
+      if (!reachable.length) {
         const speedtest = { results, measuredAt: new Date().toISOString(), aborted: true };
         await api.storage.set({ speedtest });
         testing = false;
         await setBadge("!", "GGKD · 当前网络不可用", 2000);
         return { speedtest, aborted: true };
       }
-      // Pass 2: failed sources get the same 7 s budget as a manual single-source
-      // test, so "global timeout but manual fast" cannot happen from budgeting.
-      const failed = sources.filter((s) => results[s.id] && results[s.id].status === "error");
-      const retryEnd = performance.now() + PROBE_RETRY_TOTAL_MS;
-      for (let i = 0; i < failed.length; i++) {
-        if (performance.now() > retryEnd || performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
-        const source = failed[i];
-        await persist(source.id, i + 1, failed.length, "retry");
-        await setBadge(String(i + 1), "GGKD · 补测 " + (i + 1) + "/" + failed.length);
-        const r = await probeOnce(source, plan, 1, PROBE_RETRY_TIMEOUT_MS);
+      // Stage 1: serial equal-budget adaptive screen on reachable sources only.
+      for (let i = 0; i < reachable.length; i++) {
+        if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
+        const source = reachable[i];
+        await persist(source.id, i + 1, reachable.length, "screen");
+        await setBadge(String(i + 1), "GGKD · 测速中 " + (i + 1) + "/" + reachable.length);
+        const r = await probeOnce(source, plan, 0, PROBE_SCREEN_TIMEOUT_MS);
         if (r.ok) {
           results[source.id] = { status: "ok", speedBps: r.speedBps };
           samples[source.id] = [r.speedBps];
+        } else {
+          results[source.id] = { status: "error", error: r.error };
         }
       }
-      // Pass 3: confirm close top contenders with one extra round to filter spikes.
-      const okSources = sources
-        .filter((s) => results[s.id] && results[s.id].status === "ok")
-        .sort((a, b) => results[b.id].speedBps - results[a.id].speedBps);
-      const bestSpeed = okSources.length ? results[okSources[0].id].speedBps : 0;
-      const contenders = okSources.filter((s) => results[s.id].speedBps >= bestSpeed / 1.4).slice(0, 2);
-      for (let i = 0; i < contenders.length; i++) {
-        if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
-        const source = contenders[i];
-        await persist(source.id, i + 1, contenders.length, "confirm");
-        await setBadge("核", "GGKD · 复核 " + (i + 1) + "/" + contenders.length);
-        const r = await probeOnce(source, plan, 2, PROBE_PASS_TIMEOUT_MS);
-        if (r.ok && samples[source.id]) {
-          samples[source.id].push(r.speedBps);
-          const sorted = samples[source.id].slice().sort((a, b) => a - b);
-          results[source.id] = { status: "ok", speedBps: sorted[Math.floor(sorted.length / 2)] };
+      const failed = sources.filter((s) => results[s.id] && results[s.id].status === "error");
+      const degraded = failed.length * 2 >= sources.length;
+      // Stage 2a: cheap parallel re-ping of failures; only recovered ones get the
+      // full deep budget (same as manual single-source test).
+      if (failed.length) {
+        const reping = await Promise.all(failed.map((s) =>
+          probeReach(s, plan, 1, degraded ? PROBE_PING_DEGRADED_MS : PROBE_PING_TIMEOUT_MS)));
+        const recovered = failed.filter((_, i) => reping[i]);
+        const retryTimeout = degraded ? PROBE_DEGRADED_RETRY_MS : PROBE_RETRY_TIMEOUT_MS;
+        const retryEnd = performance.now() + PROBE_RETRY_TOTAL_MS;
+        for (let i = 0; i < recovered.length; i++) {
+          if (performance.now() > retryEnd || performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
+          const source = recovered[i];
+          await persist(source.id, i + 1, recovered.length, "retry");
+          await setBadge(String(i + 1), "GGKD · 补测 " + (i + 1) + "/" + recovered.length);
+          const r = await deepMeasure(source, plan, 1, retryTimeout);
+          if (r.status === "ok") {
+            results[source.id] = { status: "ok", speedBps: r.speedBps };
+            samples[source.id] = [r.speedBps];
+          } else {
+            results[source.id] = { status: "error", error: r.error };
+          }
+        }
+      }
+      // Stage 2b: one confirmation round for close top contenders (skip if degraded).
+      if (!degraded) {
+        const okSources = sources
+          .filter((s) => results[s.id] && results[s.id].status === "ok")
+          .sort((a, b) => results[b.id].speedBps - results[a.id].speedBps);
+        const bestSpeed = okSources.length ? results[okSources[0].id].speedBps : 0;
+        const contenders = okSources.filter((s) => results[s.id].speedBps >= bestSpeed / 1.4).slice(0, 2);
+        for (let i = 0; i < contenders.length; i++) {
+          if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
+          const source = contenders[i];
+          await persist(source.id, i + 1, contenders.length, "confirm");
+          await setBadge("核", "GGKD · 复核 " + (i + 1) + "/" + contenders.length);
+          const r = await probeOnce(source, plan, 2, PROBE_SCREEN_TIMEOUT_MS);
+          if (r.ok && samples[source.id]) {
+            samples[source.id].push(r.speedBps);
+            results[source.id] = { status: "ok", speedBps: summarizeRounds(samples[source.id]).median };
+          }
         }
       }
       for (const source of sources) {
@@ -414,7 +477,7 @@ function createGGKDCore(api) {
         speedtest: { results, running: true, single: true, currentId: id, probeUrl: plan.url }
       });
       await setBadge("测", "GGKD · 单源测速中");
-      results[id] = compactResult(await measureSource(source, plan));
+      results[id] = compactResult(await deepMeasure(source, plan, 0, PROBE_TIMEOUT_MS));
       lastTestAt[id] = Date.now();
       const speedtest = { results, measuredAt: new Date().toISOString() };
       await api.storage.set({ speedtest });

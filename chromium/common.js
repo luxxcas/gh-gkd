@@ -53,25 +53,33 @@ var GHAccel = (() => {
       "1.143.17232/codium-1.143.17232-el8.x86_64.rpm"
   ];
   const PROBE_URL = PROBE_URLS[0];
-  // Fair 3-phase speedtest (all phases serial, shared benchmark file + offsets):
-  //   Pass 1: one identical 3.5 s attempt per source in quick succession, so late
-  //           sources are never starved by early slow ones and samples are close in time.
-  //   Pass 2: sources that failed Pass 1 get a retry with the same 7 s budget as a
-  //           manual single-source test, eliminating "global timeout, manual fast".
-  //   Pass 3: close top contenders get one confirmation round to filter lucky spikes.
-  // Early abort if the first 3 sources all fail with zero successes (network down).
-  const PROBE_WARMUP_MS = 200;
-  const PROBE_WINDOW_MS = 800;
+  // Smart adaptive speedtest: separate the cheap parallelizable question
+  // ("can I connect?") from the expensive serial one ("how fast is it?"):
+  //   Stage 0 (ping):  parallel <=1 KB reachability check for all sources (~1.8 s),
+  //                    never used for speed ranking so parallelism cannot bias it.
+  //   Stage 1 (screen): serial equal-budget adaptive window on reachable sources
+  //                    (stop at >=500 ms AND >=256 KB, cap 1200 ms / 1 MB).
+  //   Stage 2 (verify): failed sources get a cheap parallel re-ping and, if back,
+  //                    a deep 7 s budget equal to manual single-source test; close
+  //                    top contenders get one confirmation round.
+  //   Degraded guard: >=half failed skips winner confirmation and shortens retries.
+  const PROBE_PING_BYTES = 1024;
+  const PROBE_PING_TIMEOUT_MS = 1800;
+  const PROBE_PING_DEGRADED_MS = 1200;
+  const PROBE_WARMUP_MS = 150;
+  const PROBE_MIN_WINDOW_MS = 500;
+  const PROBE_MAX_WINDOW_MS = 1200;
+  const PROBE_TARGET_BYTES = 256 * 1024;
   const PROBE_MAX_BYTES = 1024 * 1024;
-  const PROBE_MIN_BYTES = 16 * 1024;
-  const PROBE_ROUNDS_MAX = 3;
+  const PROBE_MIN_BYTES = 32 * 1024;
+  const PROBE_ROUNDS_MAX = 4;
   const PROBE_CONVERGE_RATIO = 1.6;
-  const PROBE_ROUND_TIMEOUT_MS = 4500;
-  const PROBE_PASS_TIMEOUT_MS = 3500;
+  const PROBE_SCREEN_TIMEOUT_MS = 2500;
   const PROBE_RETRY_TIMEOUT_MS = 7000;
+  const PROBE_DEGRADED_RETRY_MS = 4500;
   const PROBE_TIMEOUT_MS = PROBE_RETRY_TIMEOUT_MS; // manual single-source budget
-  const PROBE_RETRY_TOTAL_MS = 16000;
-  const PROBE_TOTAL_BUDGET_MS = 42000;
+  const PROBE_RETRY_TOTAL_MS = 18000;
+  const PROBE_TOTAL_BUDGET_MS = 40000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
   // Cold random offset for every round, shared across all sources in one test run.
@@ -268,8 +276,12 @@ var GHAccel = (() => {
   function summarizeRounds(speeds) {
     if (!speeds || !speeds.length) return null;
     const sorted = speeds.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    // Proper median (mean of two middle samples when even) avoids the upward bias
+    // of picking sorted[len/2] on two rounds.
+    const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     return {
-      median: sorted[Math.floor(sorted.length / 2)],
+      median,
       spread: sorted[sorted.length - 1] / Math.max(1, sorted[0]),
       converged: sorted.length >= 2 && sorted[sorted.length - 1] / Math.max(1, sorted[0]) <= PROBE_CONVERGE_RATIO
     };
@@ -371,15 +383,20 @@ var GHAccel = (() => {
     PROBE_URLS,
     randomProbeOffset,
     newProbePlan,
+    PROBE_PING_BYTES,
+    PROBE_PING_TIMEOUT_MS,
+    PROBE_PING_DEGRADED_MS,
     PROBE_WARMUP_MS,
-    PROBE_WINDOW_MS,
+    PROBE_MIN_WINDOW_MS,
+    PROBE_MAX_WINDOW_MS,
+    PROBE_TARGET_BYTES,
     PROBE_MAX_BYTES,
     PROBE_MIN_BYTES,
     PROBE_ROUNDS_MAX,
     PROBE_CONVERGE_RATIO,
-    PROBE_ROUND_TIMEOUT_MS,
-    PROBE_PASS_TIMEOUT_MS,
+    PROBE_SCREEN_TIMEOUT_MS,
     PROBE_RETRY_TIMEOUT_MS,
+    PROBE_DEGRADED_RETRY_MS,
     PROBE_TIMEOUT_MS,
     PROBE_RETRY_TOTAL_MS,
     PROBE_TOTAL_BUDGET_MS,

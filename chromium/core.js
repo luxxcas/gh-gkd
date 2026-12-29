@@ -177,17 +177,23 @@ function createGGKDCore(api) {
     const plan = await getSharedProbePlan();
     const frozenSources = sortSources(sources, state.speedtest, state.settings.sortMode);
     const frozenOrder = frozenSources.map((s) => s.id);
-    const persist = (currentId, index, total, phase) => api.storage.set({
-      speedtest: {
-        results: {}, running: true, currentId,
-        index, total, phase, order: frozenOrder, probeUrl: plan.url
-      }
-    });
-    const onProgress = async ({ source, index, total, phase }) => {
-      await persist(source ? source.id : null, index, total, phase);
+    let lastResults = {};
+    const persist = (currentId, index, total, phase, results) => {
+      lastResults = results || lastResults;
+      return api.storage.set({
+        speedtest: {
+          results: { ...lastResults }, running: true, currentId,
+          index, total, phase, order: frozenOrder, probeUrl: plan.url
+        }
+      });
+    };
+    const onProgress = async ({ source, index, total, phase, results }) => {
+      await persist(source ? source.id : null, index, total, phase, results);
       if (source) {
-        await setBadge(phase === "tiebreak" ? "核" : String(index),
-          phase === "tiebreak" ? "GGKD · 波动复核 " + (index + 1) + "/" + (total + 1)
+        const review = phase === "spread" || phase === "tiebreak";
+        await setBadge(review ? "核" : String(index),
+          phase === "spread" ? "GGKD · 波动复核 " + index + "/" + total
+            : phase === "tiebreak" ? "GGKD · 复核 " + index + "/" + total
             : "GGKD · 测速 " + index + "/" + total);
       }
     };
@@ -198,6 +204,7 @@ function createGGKDCore(api) {
           if (summary.status === "ok") lastTestAt[source.id] = Date.now();
         }
       });
+      lastResults = out.results;
       // Tie-break only close top contenders (within 1.2x), max 2 sources.
       const okSources = frozenSources
         .filter((s) => out.results[s.id] && out.results[s.id].status === "ok")
@@ -206,7 +213,7 @@ function createGGKDCore(api) {
           out.results[okSources[0].id].speedBps <= out.results[okSources[1].id].speedBps * PROBE_TIEBREAK_RATIO) {
         for (let i = 0; i < 2; i++) {
           const source = okSources[i];
-          await persist(source.id, i + 1, 2, "tiebreak");
+          await persist(source.id, i + 1, 2, "tiebreak", out.results);
           await setBadge("核", "GGKD · 复核 " + (i + 1) + "/2");
           const r = await probe.measureSource(source, plan);
           if (r.status === "ok") {
@@ -232,7 +239,7 @@ function createGGKDCore(api) {
       return { speedtest, settings, aborted: out.aborted };
     } catch (err) {
       testing = false;
-      await api.storage.set({ speedtest: { measuredAt: new Date().toISOString() } });
+      await api.storage.set({ speedtest: { results: lastResults, measuredAt: new Date().toISOString() } });
       await setBadge("");
       throw err;
     } finally {

@@ -102,17 +102,18 @@ assert.equal(migrated.action, "open-copy");
 assert.equal(migrated.selectedId, "hk.gh-proxy.org");
 assert.equal(A.normalizeSettings({ selected: ["cdn.gh-proxy.org", "hk.gh-proxy.org"], strategy: "order" }).selectedId, "cdn.gh-proxy.org");
 
-// Round-robin byte-based steady-state probe parameters
-assert.equal(A.PROBE_TOUCH_BYTES, 256 * 1024);
-assert.equal(A.PROBE_TOUCH_TIMEOUT_MS, 2200);
-assert.equal(A.PROBE_WARMUP_BYTES, 512 * 1024);
-assert.equal(A.PROBE_SAMPLE_BYTES, 1536 * 1024);
-assert.equal(A.PROBE_MIN_BYTES, 128 * 1024);
-assert.equal(A.PROBE_ROUNDS, 2);
-assert.equal(A.PROBE_CONVERGE_RATIO, 1.5);
-assert.equal(A.PROBE_ROUND_TIMEOUT_MS, 3500);
-assert.equal(A.PROBE_INTER_SOURCE_PAUSE_MS, 100);
-assert.equal(A.PROBE_TOTAL_BUDGET_MS, 55000);
+// Parallel handshake + single steady sweep parameters
+assert.equal(A.PROBE_HANDSHAKE_BYTES, 64 * 1024);
+assert.equal(A.PROBE_HANDSHAKE_TIMEOUT_MS, 2000);
+assert.equal(A.PROBE_WARMUP_BYTES, 2 * 1024 * 1024);
+assert.equal(A.PROBE_SAMPLE_BYTES, 4 * 1024 * 1024);
+assert.equal(A.PROBE_MIN_BYTES, 256 * 1024);
+assert.equal(A.PROBE_SAMPLE_TIMEOUT_MS, 5000);
+assert.equal(A.PROBE_TIEBREAK_RATIO, 1.2);
+assert.equal(A.PROBE_ROUNDS_MAX, 2);
+assert.equal(A.PROBE_INTER_SOURCE_PAUSE_MS, 80);
+assert.equal(A.PROBE_TOTAL_BUDGET_MS, 45000);
+assert.ok(A.PROBE_RANGE_SPAN >= A.PROBE_WARMUP_BYTES + A.PROBE_SAMPLE_BYTES);
 assert.ok(A.PROBE_RANGE_SPAN >= A.PROBE_WARMUP_BYTES + A.PROBE_SAMPLE_BYTES);
 // Proper even-length median (no upward bias when two rounds differ).
 assert.equal(A.summarizeRounds([100, 400]).median, 250);
@@ -200,14 +201,12 @@ vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), svcCtx);
 const core = svcCtx.createGGKDCore(api);
 await core.handleMessage({ type: "RUN_SPEEDTEST" });
 const passWrites = writes.filter((w) => w.speedtest && w.speedtest.running);
-assert.ok(passWrites.some((w) => w.speedtest.phase === "warmup"));
-assert.ok(passWrites.some((w) => w.speedtest.phase === "round1"));
-assert.ok(passWrites.some((w) => w.speedtest.phase === "round2"));
+assert.ok(passWrites.some((w) => w.speedtest.phase === "sample"));
 assert.ok(passWrites[0].speedtest.currentId);
-assert.equal(passWrites[passWrites.length - 1].speedtest.total, A.defaultSettings().sources.length);
+assert.equal(passWrites[0].speedtest.total, A.defaultSettings().sources.length);
+assert.equal(passWrites[0].speedtest.order.length, A.defaultSettings().sources.length);
 const probeLog = JSON.parse(store.probeLog);
-assert.equal(probeLog.rounds.length, 2);
-assert.equal(probeLog.rounds[0].length, A.defaultSettings().sources.length);
+assert.equal(Object.keys(probeLog.samples).length, A.defaultSettings().sources.length);
 const finalState = await core.handleMessage({ type: "GET_STATE" });
 assert.deepEqual(Object.keys(finalState.speedtest).sort(), ["measuredAt", "results"]);
 assert.equal(Object.keys(finalState.speedtest.results).length, A.defaultSettings().sources.length);
@@ -258,7 +257,7 @@ assert.equal((await core.handleMessage({ type: "GET_STATE" })).settings.selected
 // Unified badge: plain progress number + full x/y tooltip on both browsers.
 const progressBadges = badges.filter((b) => /^\d+$/.test(b.text)).slice(0, 10);
 assert.deepEqual(progressBadges.map((b) => b.text), ["1","2","3","4","5","6","7","8","9","10"]);
-assert.equal(progressBadges[9].title, "GGKD · 第 1/2 轮 10/10");
+assert.equal(progressBadges[9].title, "GGKD · 测速 10/10");
 assert.deepEqual(badges[badges.length - 1], { text: "✓", title: "GGKD" });
 
 // Deleting the selected source must persist a valid replacement selection.
@@ -288,6 +287,6 @@ const abortCore = abortCtx.createGGKDCore(abortApi);
 const abortRes = await abortCore.handleMessage({ type: "RUN_SPEEDTEST" });
 assert.equal(abortRes.aborted, true);
 assert.equal(Object.keys(abortRes.speedtest.results).length, A.defaultSettings().sources.length);
-assert.equal(abortCalls, 3);
+assert.equal(abortCalls, A.defaultSettings().sources.length);
 
 console.log("core tests passed");

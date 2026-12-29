@@ -53,27 +53,26 @@ var GHAccel = (() => {
       "1.143.17232/codium-1.143.17232-el8.x86_64.rpm"
   ];
   const PROBE_URL = PROBE_URLS[0];
-  // Round-robin steady-state tournament (global & manual share identical round math):
-  //   Pass 0: cheap 256 KB touch of EVERY source to equalize DNS/TLS/proxy handshake
-  //           state before any speed is recorded. Without it, a global test leaves
-  //           all connections warm, so later manual single-source tests are
-  //           structurally faster and cannot be compared with global results.
-  //   Rounds 1-2: measure every source in the SAME order each round (round-robin),
-  //           so all sources' samples are close in time and network drift cannot
-  //           favor whichever source happened to be measured during a good minute.
-  //           Each round discards 512 KB (slow start / buffer ramp) then times the
-  //           next 1.5 MB; per-source median of rounds resists jitter.
-  const PROBE_TOUCH_BYTES = 256 * 1024;
-  const PROBE_TOUCH_TIMEOUT_MS = 2200;
-  const PROBE_WARMUP_BYTES = 512 * 1024;
-  const PROBE_SAMPLE_BYTES = 1536 * 1024;
-  const PROBE_MIN_BYTES = 128 * 1024;
-  const PROBE_ROUND_TIMEOUT_MS = 3500;
-  const PROBE_ROUNDS = 2;
+  // Parallel handshake + single steady sweep (one pass, one spinner per source):
+  //   1. Parallel handshake: open all sources at once and read 64 KB (DNS/TLS/
+  //      proxy upstream pool warm in ~1-2 s total, no bandwidth competition on
+  //      the actual throughput numbers because results are discarded).
+  //   2. Single steady sweep: visit each source ONCE; on its own connection
+  //      discard 2 MB (TCP slow start / proxy ramp) then time the next 4 MB.
+  //      Fast links finish in ~0.3 s, slow links get more time — no second pass.
+  //   3. Tie-break only the closest top 2 (within 1.2x) if needed.
+  //   Manual single-source test uses the exact same sample function and budget.
+  const PROBE_HANDSHAKE_BYTES = 64 * 1024;
+  const PROBE_HANDSHAKE_TIMEOUT_MS = 2000;
+  const PROBE_WARMUP_BYTES = 2 * 1024 * 1024;
+  const PROBE_SAMPLE_BYTES = 4 * 1024 * 1024;
+  const PROBE_MIN_BYTES = 256 * 1024;
+  const PROBE_SAMPLE_TIMEOUT_MS = 5000;
+  const PROBE_TIEBREAK_RATIO = 1.2;
   const PROBE_CONVERGE_RATIO = 1.5;
-  const PROBE_ROUNDS_MAX = 4;
-  const PROBE_INTER_SOURCE_PAUSE_MS = 100;
-  const PROBE_TOTAL_BUDGET_MS = 55000;
+  const PROBE_ROUNDS_MAX = 2;
+  const PROBE_INTER_SOURCE_PAUSE_MS = 80;
+  const PROBE_TOTAL_BUDGET_MS = 45000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
   // Cold random offset for every round, shared across all sources in one test run.
@@ -377,13 +376,13 @@ var GHAccel = (() => {
     PROBE_URLS,
     randomProbeOffset,
     newProbePlan,
-    PROBE_TOUCH_BYTES,
-    PROBE_TOUCH_TIMEOUT_MS,
+    PROBE_HANDSHAKE_BYTES,
+    PROBE_HANDSHAKE_TIMEOUT_MS,
     PROBE_WARMUP_BYTES,
     PROBE_SAMPLE_BYTES,
     PROBE_MIN_BYTES,
-    PROBE_ROUND_TIMEOUT_MS,
-    PROBE_ROUNDS,
+    PROBE_SAMPLE_TIMEOUT_MS,
+    PROBE_TIEBREAK_RATIO,
     PROBE_CONVERGE_RATIO,
     PROBE_ROUNDS_MAX,
     PROBE_INTER_SOURCE_PAUSE_MS,

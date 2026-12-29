@@ -25,7 +25,8 @@
     testing: false,
     testingSingle: false,
     testingId: null,
-    testingDone: new Set()
+    testingDone: new Set(),
+    frozenOrder: null
   };
 
   async function load() {
@@ -38,7 +39,8 @@
       testing: running || !!next.testing,
       testingSingle: running && !!st.single,
       testingId: running ? st.currentId || null : null,
-      testingDone: new Set(Object.keys((st && st.results) || {}))
+      testingDone: new Set(Object.keys((st && st.results) || {})),
+      frozenOrder: running && !st.single && Array.isArray(st.order) ? st.order : null
     };
     render();
   }
@@ -150,12 +152,16 @@
   function renderSources() {
     const { settings, speedtest } = state;
     const results = (speedtest && speedtest.results) || {};
-    // During a global test freeze order so rows don't jump as results stream in.
-    // During a single-source test keep the current speed ranking unchanged; only
-    // after its result arrives does the row rise or fall.
-    const ordered = state.testing && !state.testingSingle
-      ? settings.sources.slice()
-      : sortSources(settings.sources, speedtest, settings.sortMode);
+    // Freeze the CURRENT displayed order during a global test (not the manual
+    // source order), then re-sort once all results are in. Single-source tests
+    // keep the current ranking until that row's result arrives.
+    let ordered;
+    if (state.testing && !state.testingSingle && state.frozenOrder) {
+      const byId = new Map(settings.sources.map((s) => [s.id, s]));
+      ordered = state.frozenOrder.map((id) => byId.get(id)).filter(Boolean);
+    } else {
+      ordered = sortSources(settings.sources, speedtest, settings.sortMode);
+    }
     const fragment = document.createDocumentFragment();
 
     for (const source of ordered) {
@@ -484,6 +490,8 @@
 
     async function runTest() {
       if (state.testing) return;
+      state.frozenOrder = sortSources(state.settings.sources, state.speedtest, state.settings.sortMode)
+        .map((s) => s.id);
       state.testing = true;
       state.testingSingle = false;
       state.testingId = null;

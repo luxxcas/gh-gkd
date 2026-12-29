@@ -11,14 +11,13 @@ function createGGKDCore(api) {
   const {
     PROBE_URLS,
     newProbePlan,
-    PROBE_TOUCH_BYTES,
-    PROBE_TOUCH_TIMEOUT_MS,
+    PROBE_HANDSHAKE_BYTES,
+    PROBE_HANDSHAKE_TIMEOUT_MS,
     PROBE_WARMUP_BYTES,
     PROBE_SAMPLE_BYTES,
     PROBE_MIN_BYTES,
-    PROBE_ROUND_TIMEOUT_MS,
-    PROBE_ROUNDS,
-    PROBE_CONVERGE_RATIO,
+    PROBE_SAMPLE_TIMEOUT_MS,
+    PROBE_TIEBREAK_RATIO,
     PROBE_ROUNDS_MAX,
     PROBE_INTER_SOURCE_PAUSE_MS,
     PROBE_TOTAL_BUDGET_MS,
@@ -170,16 +169,15 @@ function createGGKDCore(api) {
     return plan;
   }
 
-  /** Cheap warm-up touch (no speed recorded): equalize DNS/TLS/proxy state. */
-  async function touchSource(source, plan, roundIndex, timeoutMs) {
+  /** Parallel cheap handshake: warms DNS/TLS/proxy upstream for all sources at once. */
+  async function handshake(source, plan, timeoutMs) {
     const controller = new AbortController();
-    let got = 0;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(source.prefix + plan.url, {
         method: "GET",
         headers: {
-          Range: probeRange(PROBE_TOUCH_BYTES, plan.offsets[roundIndex % plan.offsets.length]),
+          Range: probeRange(PROBE_HANDSHAKE_BYTES, plan.offsets[0]),
           "Cache-Control": "no-cache"
         },
         cache: "no-store",
@@ -189,108 +187,87 @@ function createGGKDCore(api) {
       if (!response.body) return false;
       const reader = response.body.getReader();
       try {
-        while (got < PROBE_TOUCH_BYTES) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          got += value.byteLength;
-        }
-      } catch (_) {}
-      finally {
+        const { value } = await reader.read();
+        return !!(value && value.byteLength);
+      } finally {
         try { reader.cancel(); } catch (_) {}
         try { reader.releaseLock(); } catch (_) {}
       }
-      return got > 0;
     } catch (_) {
       return false;
     } finally { clearTimeout(timer); }
   }
 
-  /** One byte-based steady-state round: discard warmup, time the next fixed sample. */
-  async function measureRound(source, plan, roundIndex, signal) {
-    let response;
+  /**
+   * One single steady-state sample on a warmed connection:
+   * discard PROBE_WARMUP_BYTES (TCP slow start / proxy ramp), then time the
+   * next PROBE_SAMPLE_BYTES. No repeated rounds, no second sweep over sources.
+   */
+  async function measureSample(source, plan, roundIndex, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      response = await fetch(source.prefix + plan.url, {
+      const response = await fetch(source.prefix + plan.url, {
         method: "GET",
         headers: {
           Range: probeRange(PROBE_RANGE_SPAN, plan.offsets[roundIndex % plan.offsets.length]),
           "Cache-Control": "no-cache"
         },
         cache: "no-store",
-        signal
+        signal: controller.signal
       });
-    } catch (err) {
-      err.partialBytes = 0;
-      throw err;
-    }
-    if (response.status !== 206 && !response.ok) {
-      const err = new Error("HTTP " + response.status);
-      err.partialBytes = 0;
-      throw err;
-    }
-    if (!response.body) {
-      const err = new Error("无响应数据流");
-      err.partialBytes = 0;
-      throw err;
-    }
+      if (response.status !== 206 && !response.ok) throw new Error("HTTP " + response.status);
+      if (!response.body) throw new Error("无响应数据流");
 
-    const reader = response.body.getReader();
-    let firstAt = null;
-    let sampleStartAt = null;
-    let totalBytes = 0;
-    let sampleBytes = 0;
-    let endedAt = 0;
-    let readError = null;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const now = performance.now();
-        if (firstAt === null) firstAt = now;
-        totalBytes += value.byteLength;
-        endedAt = now;
-        if (sampleStartAt === null) {
-          if (totalBytes >= PROBE_WARMUP_BYTES) {
-            sampleStartAt = now;
-            sampleBytes = Math.max(0, totalBytes - PROBE_WARMUP_BYTES);
-            if (sampleBytes >= PROBE_SAMPLE_BYTES) { await reader.cancel(); break; }
+      const reader = response.body.getReader();
+      let firstAt = null;
+      let sampleStartAt = null;
+      let totalBytes = 0;
+      let sampleBytes = 0;
+      let endedAt = 0;
+      let readError = null;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const now = performance.now();
+          if (firstAt === null) firstAt = now;
+          totalBytes += value.byteLength;
+          endedAt = now;
+          if (sampleStartAt === null) {
+            if (totalBytes >= PROBE_WARMUP_BYTES) {
+              sampleStartAt = now;
+              sampleBytes = Math.max(0, totalBytes - PROBE_WARMUP_BYTES);
+              if (sampleBytes >= PROBE_SAMPLE_BYTES) { await reader.cancel(); break; }
+            }
+            continue;
           }
-          continue;
+          sampleBytes += value.byteLength;
+          if (sampleBytes >= PROBE_SAMPLE_BYTES) {
+            await reader.cancel();
+            break;
+          }
         }
-        sampleBytes += value.byteLength;
-        if (sampleBytes >= PROBE_SAMPLE_BYTES) {
-          await reader.cancel();
-          break;
-        }
+      } catch (err) {
+        readError = err;
+      } finally {
+        try { reader.releaseLock(); } catch (_) {}
       }
+      if (sampleStartAt !== null && sampleBytes >= PROBE_MIN_BYTES) {
+        const elapsedMs = Math.max(1, endedAt - sampleStartAt);
+        return { status: "ok", speedBps: (sampleBytes / elapsedMs) * 1000, bytes: totalBytes };
+      }
+      if (firstAt !== null && totalBytes >= PROBE_MIN_BYTES) {
+        const end = readError && readError.name === "AbortError" ? performance.now() : endedAt;
+        const elapsedMs = Math.max(1, end - firstAt);
+        return { status: "ok", speedBps: (totalBytes / elapsedMs) * 1000, bytes: totalBytes };
+      }
+      return { status: "error", error: errorText(readError || new Error("样本不足")) };
     } catch (err) {
-      readError = err;
+      return { status: "error", error: errorText(err) };
     } finally {
-      try { reader.releaseLock(); } catch (_) {}
+      clearTimeout(timer);
     }
-    if (sampleStartAt !== null && sampleBytes >= PROBE_MIN_BYTES) {
-      const elapsedMs = Math.max(1, endedAt - sampleStartAt);
-      return { speedBps: (sampleBytes / elapsedMs) * 1000, bytes: totalBytes };
-    }
-    if (firstAt !== null && totalBytes >= PROBE_MIN_BYTES) {
-      const end = readError && readError.name === "AbortError" ? performance.now() : endedAt;
-      const elapsedMs = Math.max(1, end - firstAt);
-      return { speedBps: (totalBytes / elapsedMs) * 1000, bytes: totalBytes };
-    }
-    const err = readError || new Error("样本不足");
-    err.partialBytes = totalBytes;
-    throw err;
-  }
-
-  /** One bounded round attempt with its own timeout. */
-  async function probeOnce(source, plan, roundIndex, timeoutMs) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const r = await measureRound(source, plan, roundIndex, controller.signal);
-      return { ok: true, speedBps: r.speedBps, bytes: r.bytes };
-    } catch (err) {
-      return { ok: false, error: errorText(err) };
-    } finally { clearTimeout(timer); }
   }
 
   /** Keep only fields the UI needs; drop transient sample/round diagnostics. */
@@ -304,9 +281,8 @@ function createGGKDCore(api) {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   /**
-   * Round-robin speedtest: warm all sources first (equal handshake state), then
-   * measure every source in the same order each round (equal time window), and
-   * store a compact JSON diagnostic log for troubleshooting.
+   * Parallel handshake + single steady sweep: each source spins once and gets
+   * one accurate sustained reading; only close top contenders get a tie-break.
    */
   async function runSpeedTest() {
     const state = await getState();
@@ -315,33 +291,24 @@ function createGGKDCore(api) {
     startKeepAlive();
     const sources = state.settings.sources;
     const results = {};
-    const samples = Object.create(null);
-    for (const s of sources) samples[s.id] = [];
-    const log = { at: new Date().toISOString(), rounds: [], results: {} };
+    const log = { at: new Date().toISOString(), samples: {}, tiebreak: {}, results: {} };
     const plan = { ...newProbePlan(), at: Date.now() };
     await api.storage.set({ probePlan: plan });
     const startedAt = performance.now();
+    const frozenOrder = sources.map((s) => s.id);
     const persist = (currentId, index, total, phase) => api.storage.set({
       speedtest: {
         results: { ...results }, running: true, currentId,
-        index, total, phase, probeUrl: plan.url
+        index, total, phase, order: frozenOrder, probeUrl: plan.url
       }
     });
     try {
-      // Pass 0: touch every source equally so no source (or later manual test)
-      // gets an unfair advantage from warmed DNS/TLS/proxy connections.
-      let touchOk = 0;
-      let touchFails = 0;
-      for (let i = 0; i < sources.length; i++) {
-        if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
-        await persist(sources[i].id, i + 1, sources.length, "warmup");
-        await setBadge("热", "GGKD · 预热 " + (i + 1) + "/" + sources.length);
-        const ok = await touchSource(sources[i], plan, 0, PROBE_TOUCH_TIMEOUT_MS);
-        if (ok) { touchOk++; touchFails = 0; } else touchFails++;
-        // Systemic outage: three dead links in a row with zero successes.
-        if (!touchOk && touchFails >= 3) break;
-      }
-      if (!touchOk && touchFails >= 3) {
+      // Parallel handshake (~1-2 s): equal DNS/TLS/proxy state for every source.
+      await setBadge("握", "GGKD · 正在并行握手");
+      const ready = await Promise.all(
+        sources.map((s) => handshake(s, plan, PROBE_HANDSHAKE_TIMEOUT_MS))
+      );
+      if (!ready.some(Boolean)) {
         for (const s of sources) results[s.id] = { status: "error", error: "超时" };
         log.results = Object.fromEntries(Object.entries(results).map(([id, r]) => [id, r.error]));
         const speedtest = { results, measuredAt: new Date().toISOString(), aborted: true };
@@ -350,34 +317,44 @@ function createGGKDCore(api) {
         await setBadge("!", "GGKD · 当前网络不可用", 2000);
         return { speedtest, settings: state.settings, aborted: true };
       }
-      // Rounds: same order for all sources each round, close together in time.
-      for (let r = 0; r < PROBE_ROUNDS; r++) {
-        const roundSpeeds = [];
-        for (let i = 0; i < sources.length; i++) {
-          if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
-          const source = sources[i];
-          await persist(source.id, i + 1, sources.length, "round" + (r + 1));
-          await setBadge(String(i + 1), "GGKD · 第 " + (r + 1) + "/" + PROBE_ROUNDS +
-            " 轮 " + (i + 1) + "/" + sources.length);
-          const res = await probeOnce(source, plan, r, PROBE_ROUND_TIMEOUT_MS);
-          roundSpeeds.push([source.id, res.ok ? Math.round(res.speedBps) : 0]);
-          if (res.ok) {
-            samples[source.id].push(res.speedBps);
-            const sum = summarizeRounds(samples[source.id]);
-            results[source.id] = { status: "ok", speedBps: sum.median };
-            lastTestAt[source.id] = Date.now();
-          } else if (!results[source.id]) {
-            results[source.id] = { status: "error", error: res.error };
-          }
-          if (i < sources.length - 1) await sleep(PROBE_INTER_SOURCE_PAUSE_MS);
-        }
-        log.rounds.push(roundSpeeds);
+      await sleep(PROBE_INTER_SOURCE_PAUSE_MS);
+      // Single steady sweep: visit each source exactly once.
+      for (let i = 0; i < sources.length; i++) {
+        if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
+        const source = sources[i];
+        await persist(source.id, i + 1, sources.length, "sample");
+        await setBadge(String(i + 1), "GGKD · 测速 " + (i + 1) + "/" + sources.length);
+        const r = await measureSample(source, plan, 0, PROBE_SAMPLE_TIMEOUT_MS);
+        results[source.id] = compactResult(r);
+        log.samples[source.id] = r.status === "ok" ? Math.round(r.speedBps / 1024) : r.error;
+        if (r.status === "ok") lastTestAt[source.id] = Date.now();
       }
-      log.results = Object.fromEntries(Object.entries(results).map(([id, r]) =>
-        [id, r.status === "ok" ? Math.round(r.speedBps / 1024) + "KB/s" : r.error]));
+      // Tie-break only close top contenders (within 1.2x), max 2 sources.
+      const okSources = sources
+        .filter((s) => results[s.id] && results[s.id].status === "ok")
+        .sort((a, b) => results[b.id].speedBps - results[a.id].speedBps);
+      if (okSources.length >= 2 &&
+          results[okSources[0].id].speedBps <= results[okSources[1].id].speedBps * PROBE_TIEBREAK_RATIO) {
+        for (let i = 0; i < 2; i++) {
+          if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
+          const source = okSources[i];
+          await persist(source.id, i + 1, 2, "tiebreak");
+          await setBadge("核", "GGKD · 复核 " + (i + 1) + "/2");
+          const r = await measureSample(source, plan, 1, PROBE_SAMPLE_TIMEOUT_MS);
+          if (r.status === "ok") {
+            log.tiebreak[source.id] = Math.round(r.speedBps / 1024);
+            results[source.id] = {
+              status: "ok",
+              speedBps: (results[source.id].speedBps + r.speedBps) / 2
+            };
+          }
+        }
+      }
       for (const source of sources) {
         if (!results[source.id]) results[source.id] = { status: "error", error: "超时" };
       }
+      log.results = Object.fromEntries(Object.entries(results).map(([id, r]) =>
+        [id, r.status === "ok" ? Math.round(r.speedBps / 1024) + "KB/s" : r.error]));
       const speedtest = { results, measuredAt: new Date().toISOString() };
       await api.storage.set({ speedtest, probeLog: JSON.stringify(log) });
       const bestId = pickBestSource(sources, speedtest);
@@ -398,7 +375,7 @@ function createGGKDCore(api) {
     }
   }
 
-  /** Manual single-source test: same rounds and byte math, keeps other results. */
+  /** Manual single-source test: identical steady sample, keeps other results. */
   async function runSingleSpeedTest(id) {
     const state = await getState();
     const source = state.settings.sources.find((s) => s.id === id);
@@ -416,18 +393,9 @@ function createGGKDCore(api) {
         speedtest: { results, running: true, single: true, currentId: id, probeUrl: plan.url }
       });
       await setBadge("测", "GGKD · 单源测速中");
-      const values = [];
-      for (let r = 0; r < PROBE_ROUNDS; r++) {
-        const res = await probeOnce(source, plan, r, PROBE_ROUND_TIMEOUT_MS);
-        if (res.ok) values.push(res.speedBps);
-      }
-      if (values.length) {
-        const sum = summarizeRounds(values);
-        results[id] = compactResult({ status: "ok", speedBps: sum.median });
-        lastTestAt[id] = Date.now();
-      } else {
-        results[id] = { status: "error", error: "超时" };
-      }
+      const r = await measureSample(source, plan, 0, PROBE_SAMPLE_TIMEOUT_MS);
+      results[id] = compactResult(r);
+      if (r.status === "ok") lastTestAt[id] = Date.now();
       const speedtest = { results, measuredAt: new Date().toISOString() };
       await api.storage.set({ speedtest });
       testing = false;

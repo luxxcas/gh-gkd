@@ -8,6 +8,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ctx = { URL, Set, Map, Math, Date, String, Array, isFinite, decodeURIComponent };
 vm.runInNewContext(fs.readFileSync(path.join(root, "common.js"), "utf8"), ctx);
 const A = ctx.GHAccel;
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), ctx);
+const P = ctx.GGKDProbe;
 
 const detect = (href, base = "https://example.com/page", download = false) =>
   A.detectGithubDownload(href, base, download);
@@ -102,41 +104,39 @@ assert.equal(migrated.action, "open-copy");
 assert.equal(migrated.selectedId, "hk.gh-proxy.org");
 assert.equal(A.normalizeSettings({ selected: ["cdn.gh-proxy.org", "hk.gh-proxy.org"], strategy: "order" }).selectedId, "cdn.gh-proxy.org");
 
-// Parallel handshake + single steady sweep parameters
-assert.equal(A.PROBE_HANDSHAKE_BYTES, 64 * 1024);
-assert.equal(A.PROBE_HANDSHAKE_TIMEOUT_MS, 2000);
-assert.equal(A.PROBE_WARMUP_BYTES, 2 * 1024 * 1024);
-assert.equal(A.PROBE_SAMPLE_BYTES, 4 * 1024 * 1024);
-assert.equal(A.PROBE_MIN_BYTES, 256 * 1024);
-assert.equal(A.PROBE_SAMPLE_TIMEOUT_MS, 5000);
-assert.equal(A.PROBE_TIEBREAK_RATIO, 1.2);
-assert.equal(A.PROBE_ROUNDS_MAX, 2);
-assert.equal(A.PROBE_INTER_SOURCE_PAUSE_MS, 80);
-assert.equal(A.PROBE_TOTAL_BUDGET_MS, 45000);
-assert.ok(A.PROBE_RANGE_SPAN >= A.PROBE_WARMUP_BYTES + A.PROBE_SAMPLE_BYTES);
-assert.ok(A.PROBE_RANGE_SPAN >= A.PROBE_WARMUP_BYTES + A.PROBE_SAMPLE_BYTES);
-// Proper even-length median (no upward bias when two rounds differ).
-assert.equal(A.summarizeRounds([100, 400]).median, 250);
-assert.equal(A.summarizeRounds([100, 200, 400]).median, 200);
-
-// Median + convergence resist jitter/stalls
-const stable = A.summarizeRounds([1.0, 1.25, 1.4].map((x) => x * 1024 * 1024));
-assert.equal(stable.converged, true);
-assert.equal(stable.median, 1.25 * 1024 * 1024);
-const jittery = A.summarizeRounds([0.05, 1.2, 1.4].map((x) => x * 1024 * 1024));
-assert.equal(jittery.converged, false);
-assert.equal(jittery.median, 1.2 * 1024 * 1024);
-assert.equal(A.summarizeRounds([]), null);
-const r1 = A.probeRange(A.PROBE_RANGE_SPAN);
+// Multi-round robust goodput parameters
+assert.equal(P.PROBE_TTFB_TIMEOUT_MS, 5000);
+assert.equal(P.PROBE_RETRY_TTFB_MS, 3000);
+assert.equal(P.PROBE_STALL_TIMEOUT_MS, 2000);
+assert.equal(P.PROBE_BIN_MS, 250);
+assert.equal(P.PROBE_WARMUP_MS, 500);
+assert.equal(P.PROBE_RAMP_MAX_MS, 1500);
+assert.equal(P.PROBE_RAMP_CLIMB_RATIO, 1.5);
+assert.equal(P.PROBE_SAMPLE_MIN_MS, 1500);
+assert.equal(P.PROBE_SAMPLE_TARGET_BYTES, 1.5 * 1024 * 1024);
+assert.equal(P.PROBE_SAMPLE_MAX_MS, 2400);
+assert.equal(P.PROBE_SOURCE_MAX_MS, 8000);
+assert.equal(P.PROBE_MIN_STEADY_BYTES, 128 * 1024);
+assert.equal(P.PROBE_MIN_STEADY_MS, 120);
+assert.equal(P.PROBE_TRIM_LOW_BINS, 1);
+assert.equal(P.PROBE_ROUNDS, 2);
+assert.equal(P.PROBE_ROUNDS_MAX, 3);
+assert.equal(P.PROBE_SPREAD_RATIO, 2);
+assert.equal(P.PROBE_OUTAGE_MIN_SOURCES, 4);
+assert.equal(P.PROBE_TIEBREAK_RATIO, 1.2);
+assert.equal(P.PROBE_INTER_SOURCE_PAUSE_MS, 250);
+assert.equal(P.PROBE_RANGE_SPAN, 24 * 1024 * 1024);
+assert.ok(P.PROBE_RANGE_SPAN > P.PROBE_SAMPLE_TARGET_BYTES);
+const r1 = P.probeRange(P.PROBE_RANGE_SPAN);
 assert.match(r1, /^bytes=(\d+)-(\d+)$/);
 const [s1, e1] = r1.slice(6).split("-").map(Number);
-assert.equal(e1 - s1 + 1, A.PROBE_RANGE_SPAN);
+assert.equal(e1 - s1 + 1, P.PROBE_RANGE_SPAN);
 assert.ok(s1 >= 1024 * 1024);
-assert.equal(A.probeRange(A.PROBE_RANGE_SPAN, 0), "bytes=0-" + (A.PROBE_RANGE_SPAN - 1));
-assert.equal(A.PROBE_URLS.length, 4);
-const plan = A.newProbePlan();
-assert.ok(A.PROBE_URLS.includes(plan.url));
-assert.equal(plan.offsets.length, A.PROBE_ROUNDS_MAX);
+assert.equal(P.probeRange(P.PROBE_RANGE_SPAN, 0), "bytes=0-" + (P.PROBE_RANGE_SPAN - 1));
+assert.equal(P.PROBE_URLS.length, 4);
+const plan = P.newProbePlan();
+assert.ok(P.PROBE_URLS.includes(plan.url));
+assert.equal(plan.offsets.length, P.PROBE_ROUNDS_MAX);
 assert.ok(plan.offsets.every((o) => o >= 1024 * 1024 && o <= 33 * 1024 * 1024));
 
 // Sorting and auto-pick (speed desc)
@@ -178,14 +178,25 @@ const api = {
   openUrl: () => {},
   createMenu: () => {}
 };
-const fakeReader = () => ({
-  read: async () => ({ done: false, value: new Uint8Array(300000) }),
+// Virtual clock lets us model multi-second TTFB / warmup / steady windows
+// deterministically without sleeping in unit tests; timers are compressed 100x
+// so 15 s retry cooldowns do not slow the suite down.
+let virtualNow = 0;
+const fakePerf = { now: () => virtualNow };
+const fastSetTimeout = (fn, ms) => setTimeout(fn, Math.max(0, Math.round(ms / 100)));
+const makeReader = (chunkBytes, stepMs) => () => ({
+  read: async () => {
+    virtualNow += stepMs;
+    return { done: false, value: new Uint8Array(chunkBytes) };
+  },
   cancel: async () => {},
   releaseLock: () => {}
 });
+const fastReader = makeReader(600 * 1024, 250);   // 2.4 MB/s
+const slowReader = makeReader(100 * 1024, 250);   // 400 KB/s (must NOT be "timeout")
 const requests = [];
 const svcCtx = {
-  GHAccel: A, performance, setTimeout, clearTimeout, AbortController, Uint8Array,
+  GHAccel: A, performance: fakePerf, setTimeout: fastSetTimeout, clearTimeout, AbortController, Uint8Array,
   fetch: async (url, opts) => {
     if (url.includes("api.github.com/repos/luxxcas/gh-gkd/releases")) {
       return { ok: true, json: async () => [
@@ -194,25 +205,45 @@ const svcCtx = {
       ] };
     }
     requests.push({ url, range: opts.headers.Range });
-    return { status: 206, ok: true, body: { getReader: fakeReader } };
+    if (url.includes("ghproxy.net/")) throw new Error("connect failed");
+    const reader = url.includes("gh.mili.one/") ? slowReader : fastReader;
+    return { status: 206, ok: true, body: { getReader: reader } };
   }
 };
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), svcCtx);
 vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), svcCtx);
 const core = svcCtx.createGGKDCore(api);
 await core.handleMessage({ type: "RUN_SPEEDTEST" });
 const passWrites = writes.filter((w) => w.speedtest && w.speedtest.running);
-assert.ok(passWrites.some((w) => w.speedtest.phase === "sample"));
-assert.ok(passWrites[0].speedtest.currentId);
-assert.equal(passWrites[0].speedtest.total, A.defaultSettings().sources.length);
-assert.equal(passWrites[0].speedtest.order.length, A.defaultSettings().sources.length);
+assert.equal(passWrites[0].speedtest.phase, "start");
+assert.equal(passWrites[0].speedtest.currentId, null);
+const sampleWrites = passWrites.filter((w) => w.speedtest.phase === "sample");
+// ghproxy.net fails in round 1 and is skipped in round 2 (no wasted timeout).
+assert.equal(sampleWrites.length, A.defaultSettings().sources.length * P.PROBE_ROUNDS - 1);
+const firstPass = sampleWrites.slice(0, A.defaultSettings().sources.length).map((w) => w.speedtest.currentId);
+const secondPass = sampleWrites.slice(A.defaultSettings().sources.length).map((w) => w.speedtest.currentId);
+assert.deepEqual(secondPass, firstPass.filter((id) => id !== "ghproxy.net").reverse(),
+  "round 2 must run in reverse order and skip dead sources");
+assert.ok(sampleWrites[0].speedtest.currentId);
+assert.equal(sampleWrites[0].speedtest.total, A.defaultSettings().sources.length);
+assert.equal(sampleWrites[0].speedtest.order.length, A.defaultSettings().sources.length);
 const probeLog = JSON.parse(store.probeLog);
 assert.equal(Object.keys(probeLog.samples).length, A.defaultSettings().sources.length);
+assert.ok(probeLog.plan && probeLog.plan.url && probeLog.plan.offsets.length === P.PROBE_ROUNDS_MAX);
+assert.equal(probeLog.samples["gh.mili.one"].error, undefined);
+assert.ok(probeLog.samples["gh.mili.one"].speedKBs >= 350 && probeLog.samples["gh.mili.one"].speedKBs <= 450);
+assert.equal(typeof probeLog.samples["gh.mili.one"].ttfbMs, "number");
+assert.ok(probeLog.samples["gh.mili.one"].rounds.length >= P.PROBE_ROUNDS);
+assert.ok(probeLog.samples["gh.mili.one"].maxKBs >= probeLog.samples["gh.mili.one"].minKBs);
+assert.equal(probeLog.samples["ghproxy.net"].error, "连接失败");
 const finalState = await core.handleMessage({ type: "GET_STATE" });
 assert.deepEqual(Object.keys(finalState.speedtest).sort(), ["measuredAt", "results"]);
 assert.equal(Object.keys(finalState.speedtest.results).length, A.defaultSettings().sources.length);
 const firstResult = Object.values(finalState.speedtest.results)[0];
 assert.equal(firstResult.status, "ok");
-assert.deepEqual(Object.keys(firstResult).sort(), ["speedBps", "status"]);
+assert.deepEqual(Object.keys(firstResult).sort(), ["maxBps", "minBps", "speedBps", "status"]);
+assert.deepEqual(finalState.speedtest.results["gh.mili.one"].status, "ok");
+assert.ok(finalState.speedtest.results["gh.mili.one"].speedBps > 300 * 1024);
 assert.equal((await core.handleMessage({ type: "ADD_SOURCE", input: "https://github.com/" })).ok, false);
 const added = await core.handleMessage({ type: "ADD_SOURCE", input: "https://my-proxy.example.com/", note: "备用节点" });
 assert.equal(added.ok, true);
@@ -236,7 +267,7 @@ const secondBatch = requests.slice(before);
 assert.ok(secondBatch.length > 0);
 assert.ok(secondBatch.every((r) => r.url.includes(store.probePlan.url)));
 assert.equal(secondBatch[0].range, "bytes=" + store.probePlan.offsets[0] + "-" +
-  (store.probePlan.offsets[0] + A.PROBE_RANGE_SPAN - 1));
+  (store.probePlan.offsets[0] + P.PROBE_RANGE_SPAN - 1));
 
 // Update check compares beta tags numerically and enforces one auto check per day.
 const upd = await core.handleMessage({ type: "CHECK_UPDATE", auto: true });
@@ -267,7 +298,8 @@ const del = await core.handleMessage({ type: "DELETE_SOURCE", id: beforeDelete.s
 assert.equal(del.ok, true);
 assert.equal(store.settings.selectedId, beforeDelete.sources[0].id);
 
-// Regression: systemic outage (first 3 all fail, zero successes) stops early.
+// Regression: systemic outage (consecutive zero-byte failures) stops early,
+// while individual slow/failed proxies never abort the whole run.
 const abortStore = { settings: A.defaultSettings(), speedtest: null, history: [] };
 let abortCalls = 0;
 const abortApi = {
@@ -279,14 +311,177 @@ const abortApi = {
   keepAlive: () => {}, getVersion: () => "0.0.1-beta7", openUrl: () => {}, createMenu: () => {}
 };
 const abortCtx = {
-  GHAccel: A, performance, setTimeout, clearTimeout, AbortController, Uint8Array,
+  GHAccel: A, performance, setTimeout: fastSetTimeout, clearTimeout, AbortController, Uint8Array,
   fetch: async () => { abortCalls++; throw new Error("connect failed"); }
 };
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), abortCtx);
 vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), abortCtx);
 const abortCore = abortCtx.createGGKDCore(abortApi);
 const abortRes = await abortCore.handleMessage({ type: "RUN_SPEEDTEST" });
 assert.equal(abortRes.aborted, true);
 assert.equal(Object.keys(abortRes.speedtest.results).length, A.defaultSettings().sources.length);
-assert.equal(abortCalls, A.defaultSettings().sources.length);
+assert.equal(abortCalls, P.PROBE_OUTAGE_MIN_SOURCES * 2);
+assert.equal(abortRes.speedtest.results["github.com"].error, "网络不可用");
+
+// Regression: in speed-sort mode a global test must freeze the CURRENT displayed
+// order (speed ranking), never snap back to the underlying manual source order
+// when the first progress write reaches the popup.
+const orderStore = {
+  settings: {
+    ...A.defaultSettings(),
+    sortMode: "speed",
+    sources: [
+      { id: "z.example.com", prefix: "https://z.example.com/", note: "", builtin: false },
+      { id: "y.example.com", prefix: "https://y.example.com/", note: "", builtin: false },
+      { id: "x.example.com", prefix: "https://x.example.com/", note: "", builtin: false }
+    ]
+  },
+  speedtest: { results: {
+    "z.example.com": { status: "ok", speedBps: 1 * 1024 * 1024 },
+    "y.example.com": { status: "ok", speedBps: 3 * 1024 * 1024 },
+    "x.example.com": { status: "ok", speedBps: 2 * 1024 * 1024 }
+  } },
+  history: []
+};
+const orderWrites = [];
+const orderApi = {
+  storage: {
+    get: async (d) => ({ ...d, ...orderStore }),
+    set: async (v) => { Object.assign(orderStore, v); orderWrites.push(v); }
+  },
+  setBadge: async () => {}, writeClipboard: async () => true,
+  keepAlive: () => {}, getVersion: () => "0.0.1-beta10", openUrl: () => {}, createMenu: () => {}
+};
+const orderCtx = {
+  GHAccel: A, performance: fakePerf, setTimeout: fastSetTimeout, clearTimeout, AbortController, Uint8Array,
+  fetch: async () => ({ status: 206, ok: true, body: { getReader: fastReader } })
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), orderCtx);
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), orderCtx);
+const orderCore = orderCtx.createGGKDCore(orderApi);
+await orderCore.handleMessage({ type: "RUN_SPEEDTEST" });
+const displayOrder = A.sortSources(
+  orderStore.settings.sources,
+  { results: {
+    "z.example.com": { status: "ok", speedBps: 1 * 1024 * 1024 },
+    "y.example.com": { status: "ok", speedBps: 3 * 1024 * 1024 },
+    "x.example.com": { status: "ok", speedBps: 2 * 1024 * 1024 }
+  } },
+  "speed"
+).map((s) => s.id);
+assert.deepEqual(displayOrder, ["y.example.com", "x.example.com", "z.example.com"]);
+const frozenWrites = orderWrites.filter((w) => w.speedtest && w.speedtest.order);
+assert.ok(frozenWrites.length >= 2);
+assert.deepEqual(frozenWrites[0].speedtest.order, displayOrder);
+for (const w of frozenWrites) assert.deepEqual(w.speedtest.order, displayOrder);
+assert.deepEqual(
+  frozenWrites.filter((w) => w.speedtest.phase === "sample").map((w) => w.speedtest.currentId),
+  displayOrder.concat(displayOrder.slice().reverse())
+);
+
+// Regression: a proxy cutting the stream after delivering 5 MB is REAL speed
+// (never "连接失败"), and a failed round is retried immediately within the
+// source measurement so full and single tests share one robust pipeline.
+const robustStore = {
+  settings: {
+    ...A.defaultSettings(),
+    sources: [
+      { id: "a.example.com", prefix: "https://a.example.com/", note: "", builtin: false },
+      { id: "b.example.com", prefix: "https://b.example.com/", note: "", builtin: false },
+      { id: "c.example.com", prefix: "https://c.example.com/", note: "", builtin: false }
+    ]
+  },
+  speedtest: null,
+  history: []
+};
+const robustApi = {
+  storage: {
+    get: async (d) => ({ ...d, ...robustStore }),
+    set: async (v) => Object.assign(robustStore, v)
+  },
+  setBadge: async () => {}, writeClipboard: async () => true,
+  keepAlive: () => {}, getVersion: () => "0.0.1-beta13", openUrl: () => {}, createMenu: () => {}
+};
+let bCalls = 0;
+const truncatedReader = () => {
+  let n = 0;
+  return {
+    read: async () => {
+      n++;
+      if (n === 1) { virtualNow += 100; return { done: false, value: new Uint8Array(600 * 1024) }; }
+      if (n === 2) { virtualNow += 600; return { done: false, value: new Uint8Array(100 * 1024) }; }
+      if (n === 3) { virtualNow += 200; return { done: false, value: new Uint8Array(5 * 1024 * 1024) }; }
+      throw new Error("network reset");
+    },
+    cancel: async () => {}, releaseLock: () => {}
+  };
+};
+const robustCtx = {
+  GHAccel: A, performance: fakePerf, setTimeout: fastSetTimeout, clearTimeout, AbortController, Uint8Array,
+  fetch: async (url) => {
+    if (url.includes("b.example.com/")) {
+      bCalls++;
+      if (bCalls === 1) throw new Error("upstream busy");
+    }
+    const reader = url.includes("c.example.com/") ? truncatedReader : fastReader;
+    return { status: 206, ok: true, body: { getReader: reader } };
+  }
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), robustCtx);
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), robustCtx);
+const robustCore = robustCtx.createGGKDCore(robustApi);
+const robustRes = await robustCore.handleMessage({ type: "RUN_SPEEDTEST" });
+assert.equal(robustRes.speedtest.results["b.example.com"].status, "ok");
+assert.ok(bCalls >= 2);
+assert.equal(robustRes.speedtest.results["c.example.com"].status, "ok");
+assert.ok(robustRes.speedtest.results["c.example.com"].speedBps > 10 * 1024 * 1024);
+const robustLog = JSON.parse(robustStore.probeLog);
+assert.ok(robustLog.samples["c.example.com"].rounds.length >= P.PROBE_ROUNDS);
+assert.equal(robustLog.samples["c.example.com"].rounds[0].error, undefined);
+
+// Regression: keep high-speed cache-hit bins (lower-trim only drops the worst
+// stall), matching Ookla peak-sustained / Cloudflare high-percentile practice.
+const burstStore = {
+  settings: {
+    ...A.defaultSettings(),
+    sources: [{ id: "z.example.com", prefix: "https://z.example.com/", note: "", builtin: false }]
+  },
+  speedtest: null,
+  history: []
+};
+const burstApi = {
+  storage: {
+    get: async (d) => ({ ...d, ...burstStore }),
+    set: async (v) => Object.assign(burstStore, v)
+  },
+  setBadge: async () => {}, writeClipboard: async () => true,
+  keepAlive: () => {}, getVersion: () => "0.0.1-beta16", openUrl: () => {}, createMenu: () => {}
+};
+const burstRatesKBs = [79, 5, 1123, 0, 0, 23363, 92, 2571, 5];
+const burstReader = () => {
+  let i = 0;
+  return {
+    read: async () => {
+      virtualNow += P.PROBE_BIN_MS;
+      if (i >= burstRatesKBs.length) throw new Error("stream cut");
+      const rateKBs = burstRatesKBs[i++];
+      const bytes = Math.round(rateKBs * (P.PROBE_BIN_MS / 1000) * 1024);
+      return { done: false, value: new Uint8Array(bytes) };
+    },
+    cancel: async () => {}, releaseLock: () => {}
+  };
+};
+const burstCtx = {
+  GHAccel: A, performance: fakePerf, setTimeout: fastSetTimeout,
+  clearTimeout, AbortController, Uint8Array, fetch: async () =>
+    ({ status: 206, ok: true, body: { getReader: burstReader } })
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), burstCtx);
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), burstCtx);
+const burstCore = burstCtx.createGGKDCore(burstApi);
+const burstRes = await burstCore.handleMessage({ type: "RUN_SPEEDTEST" });
+assert.equal(burstRes.speedtest.results["z.example.com"].status, "ok");
+assert.ok(burstRes.speedtest.results["z.example.com"].speedBps > 3000 * 1024,
+  "high-speed cache-hit bin must not be trimmed away");
 
 console.log("core tests passed");

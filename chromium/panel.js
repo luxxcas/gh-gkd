@@ -60,13 +60,18 @@
     $("speedtest-btn").disabled = !settings.enabled || state.testing;
     $("speedtest-btn").textContent = state.testing ? "测速中…" : "测速优选";
     $("summary").textContent = !settings.enabled ? "已暂停" : "当前源：" + settings.selectedId;
-    $("measured-at").textContent = "测速时间：" + formatTime(state.speedtest && state.speedtest.measuredAt);
+    $("measured-at").textContent = state.testing
+      ? "正在逐个测速，结果会实时显示"
+      : "测速时间：" + formatTime(state.speedtest && state.speedtest.measuredAt);
   }
 
   function renderSources() {
     const { settings, speedtest } = state;
     const results = (speedtest && speedtest.results) || {};
-    const ordered = sortSources(settings.sources, speedtest, settings.sortMode);
+    // Keep rows stable while a test is in flight; re-sort only after completion.
+    const ordered = state.testing
+      ? settings.sources.slice()
+      : sortSources(settings.sources, speedtest, settings.sortMode);
     const fragment = document.createDocumentFragment();
 
     for (const source of ordered) {

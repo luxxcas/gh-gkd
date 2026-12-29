@@ -50,7 +50,8 @@ const core = createGGKDCore({
       : null;
   },
   createMenu: (id, title, onClick) => {
-    chrome.contextMenus.create({ id, title, contexts: ["link", "selection"] });
+    // MV3 service workers restart and re-run startup: ignore duplicate menu id.
+    try { chrome.contextMenus.create({ id, title, contexts: ["link", "selection"] }); } catch (_) {}
     chrome.contextMenus.onClicked.addListener(onClick);
   }
 });

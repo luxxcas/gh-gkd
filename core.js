@@ -11,6 +11,7 @@ function createGGKDCore(api) {
     PROBE_ROUNDS_MAX,
     PROBE_ROUND_TIMEOUT_MS,
     PROBE_TIMEOUT_MS,
+    PROBE_TOTAL_BUDGET_MS,
     PROBE_RANGE_SPAN,
     probeRange,
     summarizeRounds,
@@ -131,8 +132,8 @@ function createGGKDCore(api) {
   }
 
   /** Serial short rounds with early convergence; median resists jitter and stalls. */
-  async function measureSource(source) {
-    const budgetEnd = performance.now() + PROBE_TIMEOUT_MS;
+  async function measureSource(source, budgetMs) {
+    const budgetEnd = performance.now() + Math.min(PROBE_TIMEOUT_MS, budgetMs || PROBE_TIMEOUT_MS);
     const rounds = [];
     let lastError = null;
     for (let i = 0; i < PROBE_ROUNDS_MAX; i++) {
@@ -173,21 +174,31 @@ function createGGKDCore(api) {
     api.keepAlive(true);
     const sources = state.settings.sources;
     const results = {};
+    const globalEnd = performance.now() + PROBE_TOTAL_BUDGET_MS;
     try {
       for (let i = 0; i < sources.length; i++) {
         const source = sources[i];
+        const leftSources = sources.length - i;
+        // Give each source up to 2x its fair share of the remaining global budget,
+        // capped by the per-source limit, so a bad run always ends within ~35 s.
+        const budgetMs = Math.max(1500, Math.min(
+          PROBE_TIMEOUT_MS,
+          (Math.max(0, globalEnd - performance.now()) / leftSources) * 2
+        ));
         await api.storage.set({
           speedtest: { results: { ...results }, running: true, currentId: source.id, index: i + 1, total: sources.length }
         });
         await setBadge((i + 1) + "/" + sources.length);
-        results[source.id] = await measureSource(source);
+        results[source.id] = await measureSource(source, budgetMs);
       }
       const speedtest = { results, measuredAt: new Date().toISOString(), running: false };
       await api.storage.set({ speedtest });
       const bestId = pickBestSource(sources, speedtest);
-      const settings = bestId
-        ? await saveSettings({ ...state.settings, selectedId: bestId }, speedtest)
-        : state.settings;
+      // Re-read settings in case the user added/removed sources during the test.
+      const current = await getState();
+      const settings = bestId && current.settings.sources.some((s) => s.id === bestId)
+        ? await saveSettings({ ...current.settings, selectedId: bestId }, speedtest)
+        : current.settings;
       testing = false;
       await setBadge("✓", 1500);
       return { speedtest, settings };

@@ -42,20 +42,24 @@ assert.equal(A.normalizeSource("not a domain"), null);
 // Default settings & URL conversion
 const def = A.defaultSettings();
 assert.equal(def.action, "open-copy");
-assert.equal(def.selectedId, "hk.gh-proxy.org");
-assert.equal(def.sources.length, 6);
+assert.equal(def.selectedId, "cdn.gh-proxy.org");
+assert.equal(def.sources.length, 10);
+assert.equal(def.sources.filter((s) => s.direct).length, 1);
+assert.equal(def.schema, 3);
 const original = "https://github.com/owner/repo/releases/download/v1/app.zip";
-assert.equal(A.buildAcceleratedUrl(original, def), "https://hk.gh-proxy.org/" + original);
+assert.equal(A.buildAcceleratedUrl(original, def), "https://cdn.gh-proxy.org/" + original);
 assert.equal(A.buildAcceleratedUrl(original, { ...def, selectedId: "cdn.gh-proxy.org" }), "https://cdn.gh-proxy.org/" + original);
 assert.equal(A.buildAcceleratedUrl(original, { ...def, selectedId: "github.com" }), original);
 assert.equal(A.buildAcceleratedUrl(original, { ...def, selectedId: "missing" }), null);
 assert.equal(A.normalizeSource("github.com"), null);
 assert.equal(A.normalizeSource({ id: "github.com", direct: true }).direct, true);
-// Old settings migrate to include the direct-link option once, then deletions stick.
-const migratedDirect = A.normalizeSettings({ sources: [{ prefix: "https://my-proxy.example.com/" }] });
-assert.equal(migratedDirect.sources.filter((s) => s.direct).length, 1);
-const afterDelete = A.normalizeSettings({ ...migratedDirect, sources: migratedDirect.sources.filter((s) => !s.direct) });
-assert.equal(afterDelete.sources.filter((s) => s.direct).length, 0);
+// Old settings migrate once to direct + 4 new builtins, then deletions stick.
+const schemaMigrated = A.normalizeSettings({ sources: [{ prefix: "https://my-proxy.example.com/" }] });
+assert.equal(schemaMigrated.sources.filter((s) => s.direct).length, 1);
+assert.ok(schemaMigrated.sources.some((s) => s.id === "axisnow.gh-proxy.org"));
+assert.equal(schemaMigrated.schema, 3);
+const afterDelete = A.normalizeSettings({ ...schemaMigrated, sources: schemaMigrated.sources.filter((s) => s.id !== "v6.gh-proxy.org") });
+assert.equal(afterDelete.sources.some((s) => s.id === "v6.gh-proxy.org"), false);
 
 // v1 -> v2 migration
 const speedtest = { results: { "cdn.gh-proxy.org": { status: "ok", speedBps: 5 * 1024 * 1024 }, "hk.gh-proxy.org": { status: "ok", speedBps: 6 * 1024 * 1024 } } };
@@ -73,8 +77,7 @@ assert.equal(A.PROBE_ROUNDS_MAX, 3);
 assert.equal(A.PROBE_CONVERGE_RATIO, 1.6);
 assert.equal(A.PROBE_ROUND_TIMEOUT_MS, 4000);
 assert.equal(A.PROBE_TIMEOUT_MS, 7000);
-// Worst case: 5 sources x 7 s total budget = 35 s (vs 150 s originally).
-assert.ok(A.PROBE_TIMEOUT_MS * 5 <= 35000);
+assert.equal(A.PROBE_TOTAL_BUDGET_MS, 35000);
 
 // Median + convergence resist jitter/stalls
 const stable = A.summarizeRounds([1.0, 1.25, 1.4].map((x) => x * 1024 * 1024));

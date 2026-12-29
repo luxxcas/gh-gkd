@@ -10,13 +10,24 @@ var GHAccel = (() => {
     direct: true
   };
 
+  // 9 curated accelerators (7 GH-Proxy official nodes + 2 documented core community
+  // proxies) + 1 GitHub direct baseline. Ordered by 2026-12-29 two-round median.
   const BUILTIN_SOURCES = [
-    { id: "hk.gh-proxy.org", prefix: "https://hk.gh-proxy.org/", note: "香港国内优化节点", builtin: true },
-    { id: "cdn.gh-proxy.org", prefix: "https://cdn.gh-proxy.org/", note: "Fastly CDN 节点", builtin: true },
-    { id: "edgeone.gh-proxy.org", prefix: "https://edgeone.gh-proxy.org/", note: "腾讯云 EdgeOne 节点", builtin: true },
-    { id: "v4.gh-proxy.org", prefix: "https://v4.gh-proxy.org/", note: "Cloudflare v4 节点", builtin: true },
-    { id: "gh-proxy.org", prefix: "https://gh-proxy.org/", note: "GH-Proxy 主节点", builtin: true },
+    { id: "cdn.gh-proxy.org", prefix: "https://cdn.gh-proxy.org/", note: "GH-Proxy · Fastly CDN", builtin: true },
+    { id: "v4.gh-proxy.org", prefix: "https://v4.gh-proxy.org/", note: "GH-Proxy · Cloudflare v4", builtin: true },
+    { id: "hk.gh-proxy.org", prefix: "https://hk.gh-proxy.org/", note: "GH-Proxy · 香港优化", builtin: true },
+    { id: "axisnow.gh-proxy.org", prefix: "https://axisnow.gh-proxy.org/", note: "GH-Proxy · AxisNow", builtin: true },
+    { id: "edgeone.gh-proxy.org", prefix: "https://edgeone.gh-proxy.org/", note: "GH-Proxy · 腾讯云 EdgeOne", builtin: true },
+    { id: "gh-proxy.org", prefix: "https://gh-proxy.org/", note: "GH-Proxy · 主节点", builtin: true },
+    { id: "proxy.gitwarp.com", prefix: "https://proxy.gitwarp.com/", note: "GitWarp 社区代理", builtin: true },
+    { id: "v6.gh-proxy.org", prefix: "https://v6.gh-proxy.org/", note: "GH-Proxy · v6 节点", builtin: true },
+    { id: "api.gitproxy.dev", prefix: "https://api.gitproxy.dev/", note: "GitProxy 社区代理", builtin: true },
     { ...DIRECT_SOURCE }
+  ];
+
+  // Sources introduced in schema 2 -> 3; appended once without reviving deleted builtins.
+  const ADDED_IN_SCHEMA_3 = [
+    "axisnow.gh-proxy.org", "v6.gh-proxy.org", "proxy.gitwarp.com", "api.gitproxy.dev"
   ];
 
   const ACTIONS = ["open-copy", "open", "copy"];
@@ -37,6 +48,9 @@ var GHAccel = (() => {
   const PROBE_CONVERGE_RATIO = 1.6;
   const PROBE_ROUND_TIMEOUT_MS = 4000;
   const PROBE_TIMEOUT_MS = 7000;
+  // Total wall-clock cap for all sources combined, so adding sources never
+  // turns a bad-network run into a minute-plus stall.
+  const PROBE_TOTAL_BUDGET_MS = 35000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
   // First round starts at byte 0 (like a real browser download); later rounds use
@@ -67,7 +81,7 @@ var GHAccel = (() => {
       selectedId: BUILTIN_SOURCES[0].id,
       sources: BUILTIN_SOURCES.map((s) => ({ ...s })),
       sortMode: "manual",
-      schema: 2
+      schema: 3
     };
   }
 
@@ -118,8 +132,20 @@ var GHAccel = (() => {
         return true;
       });
       if (parsed.length) sources = parsed;
-      // Migrate older settings: add the direct-link comparison option once.
-      if (raw.schema !== 2 && !sources.some((s) => s.direct)) sources.push({ ...DIRECT_SOURCE });
+      // One-time migrations: direct-link option (v2), then four extra sources (v3).
+      // Only newly introduced ids are appended so prior user deletions stay deleted.
+      if (!raw.schema || raw.schema < 2) {
+        if (!sources.some((s) => s.direct)) sources.push({ ...DIRECT_SOURCE });
+      }
+      if (!raw.schema || raw.schema < 3) {
+        const existing = new Set(sources.map((s) => s.id));
+        for (const id of ADDED_IN_SCHEMA_3) {
+          if (!existing.has(id)) {
+            const builtin = BUILTIN_SOURCES.find((s) => s.id === id);
+            if (builtin) sources.push({ ...builtin });
+          }
+        }
+      }
     }
 
     let selectedId = typeof raw.selectedId === "string" ? raw.selectedId : "";
@@ -144,7 +170,7 @@ var GHAccel = (() => {
       selectedId,
       sources,
       sortMode: raw.sortMode === "speed" ? "speed" : "manual",
-      schema: 2
+      schema: 3
     };
   }
 
@@ -260,6 +286,7 @@ var GHAccel = (() => {
     PROBE_CONVERGE_RATIO,
     PROBE_ROUND_TIMEOUT_MS,
     PROBE_TIMEOUT_MS,
+    PROBE_TOTAL_BUDGET_MS,
     PROBE_RANGE_SPAN,
     probeRange,
     summarizeRounds,

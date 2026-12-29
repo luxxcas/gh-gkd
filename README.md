@@ -21,7 +21,7 @@
 ## 安装
 
 ### Firefox
-下载 `ggkd-0.0.1-beta9-firefox.xpi`：
+下载 `ggkd-0.0.1-beta10-firefox.xpi`：
 1. 地址栏输入 `about:addons` → 右上角齿轮 →「从文件安装附加组件」，选择 `.xpi`。
 2. 正式版若提示未签名，可在 `about:config` 将 `xpinstall.signatures.required` 设为 `false`，或用 Firefox 开发版；也可在 `about:debugging#/runtime/this-firefox` 临时载入 `manifest.json`（重启后需重新载入）。
 
@@ -29,10 +29,10 @@
 推荐使用**解压目录** `chromium/`（包含 `manifest.json` 等文件）：
 1. 地址栏输入 `chrome://extensions`（Edge 为 `edge://extensions`）。
 2. 打开右上角「开发者模式」→「加载已解压的扩展程序」→ 选择 `chromium/` 目录。
-3. 也可下载自签名 `ggkd-0.0.1-beta9-chromium.crx` 测试；Chrome 正式版对非商店签名的 `.crx` 有安装限制，若被拦截请用上一步的解压目录方式。
+3. 也可下载自签名 `ggkd-0.0.1-beta10-chromium.crx` 测试；Chrome 正式版对非商店签名的 `.crx` 有安装限制，若被拦截请用上一步的解压目录方式。
 
 > **更新不会装出副本**：从 `0.0.1-beta4` 起，Chromium 清单内置固定公钥（与 `.crx` 同一签名身份），「加载已解压的扩展程序」无论解压到哪个目录都使用同一个扩展 ID，新版会原位覆盖更新。已在更早版本通过「加载已解压」安装过的用户，需先卸载旧版一次再装新版（仅此一次，之后不再重复）；设置可用设置页「导出 / 导入配置」保留。
-> 上架商店请使用不带 `key` 字段的 `ggkd-0.0.1-beta9-chromium-store.zip`（商店会分配自己的 ID；带 `key` 会被商店拒绝）。稳定版 Chrome 对商店外扩展有安装提示，个人测试用「加载已解压的扩展程序」最稳妥。
+> 上架商店请使用不带 `key` 字段的 `ggkd-0.0.1-beta10-chromium-store.zip`（商店会分配自己的 ID；带 `key` 会被商店拒绝）。稳定版 Chrome 对商店外扩展有安装提示，个人测试用「加载已解压的扩展程序」最稳妥。
 
 ## 代理与流量
 

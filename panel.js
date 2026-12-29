@@ -17,6 +17,7 @@
     speedtest: null,
     history: [],
     testing: false,
+    testingSingle: false,
     testingId: null,
     testingDone: new Set()
   };
@@ -29,12 +30,15 @@
     state = {
       ...next,
       testing: running || !!next.testing,
+      testingSingle: running && !!st.single,
       testingId: running ? st.currentId || null : null,
       testingDone: new Set(Object.keys((st && st.results) || {}))
     };
     render();
     if (running && st.index) {
       setStatus("测速中 " + st.index + "/" + st.total + " · " + st.currentId);
+    } else if (running && st.single) {
+      setStatus("正在单独测速 " + st.currentId + "…");
     }
   }
 
@@ -58,7 +62,7 @@
     $("sort-mode").disabled = !settings.enabled;
     $("add-toggle").disabled = !settings.enabled;
     $("speedtest-btn").disabled = state.testing;
-    $("speedtest-btn").textContent = state.testing ? "测速中…" : "测速优选";
+    $("speedtest-btn").textContent = state.testing ? "测速中…" : "测速并优选";
     $("summary").textContent = !settings.enabled ? "已暂停" : "当前源：" + settings.selectedId;
     $("measured-at").textContent = state.testing
       ? "正在逐个测速，结果会实时显示"
@@ -111,8 +115,9 @@
       metric.className = "source-metric";
       const speed = document.createElement("strong");
       const detail = document.createElement("span");
-      if (state.testing && (source.id === state.testingId || !state.testingDone.has(source.id))) {
-        const measuring = source.id === state.testingId;
+      const measuring = state.testing && source.id === state.testingId;
+      const waiting = state.testing && !state.testingSingle && !state.testingDone.has(source.id);
+      if (measuring || waiting) {
         const inline = document.createElement("div");
         inline.className = "metric-inline";
         const label = document.createElement("span");
@@ -136,13 +141,20 @@
         metric.append(speed);
       }
 
+      const testBtn = document.createElement("button");
+      testBtn.className = "test-btn";
+      testBtn.type = "button";
+      testBtn.textContent = "测速";
+      testBtn.title = "仅测此源";
+      testBtn.disabled = state.testing;
+
       const del = document.createElement("button");
       del.className = "del-btn";
       del.type = "button";
       del.textContent = "×";
       del.title = "删除此源";
 
-      row.append(handle, radio, main, metric, del);
+      row.append(handle, radio, main, metric, testBtn, del);
       fragment.appendChild(row);
     }
     const list = $("source-list");
@@ -234,6 +246,21 @@
         const res = await send({ type: "DELETE_SOURCE", id: row.dataset.id });
         if (res && !res.ok) setStatus(res.error || "删除失败", true);
         else setStatus("已删除");
+        return;
+      }
+      if (e.target.closest(".test-btn")) {
+        const id = row.dataset.id;
+        const res = await send({ type: "RUN_SINGLE_SPEEDTEST", id });
+        await load();
+        if (res && res.cached) {
+          setStatus("刚测过 " + id + "，沿用上次结果");
+        } else if (res && res.result) {
+          setStatus(res.result.status === "ok"
+            ? "已测 " + id + "：" + formatSpeed(res.result.speedBps)
+            : "测速失败：" + (res.result.error || "连接失败"), !(res.result.status === "ok"));
+        } else if (!res || !res.ok) {
+          setStatus((res && res.error) || "测速失败，请重试", true);
+        }
         return;
       }
       if (state.settings.enabled) {
@@ -338,6 +365,7 @@
     async function runTest() {
       if (state.testing) return;
       state.testing = true;
+      state.testingSingle = false;
       state.testingId = null;
       state.testingDone = new Set();
       setStatus("开始测速…");

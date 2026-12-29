@@ -85,7 +85,7 @@ var GHAccel = (() => {
     };
   }
 
-  function normalizeSource(raw) {
+  function normalizeSource(raw, noteOverride) {
     if (!raw) return null;
     if (typeof raw === "object" && raw.direct === true && raw.id === DIRECT_SOURCE.id) {
       return { ...DIRECT_SOURCE };
@@ -108,14 +108,43 @@ var GHAccel = (() => {
       return null;
     }
     const isBuiltin = BUILTIN_SOURCES.some((s) => s.id === host);
-    const customNote = typeof raw === "object" && typeof raw.note === "string" ? raw.note.trim() : "";
-    const builtinNote = (BUILTIN_SOURCES.find((s) => s.id === host) || {}).note || "内置源";
+    const customNote = typeof noteOverride === "string" ? noteOverride.trim()
+      : (typeof raw === "object" && typeof raw.note === "string" ? raw.note.trim() : "");
+    const builtinNote = (BUILTIN_SOURCES.find((s) => s.id === host) || {}).note || "自定义源";
     return {
       id: host,
       prefix: "https://" + host + "/",
       note: (customNote || builtinNote).slice(0, 40),
       builtin: isBuiltin
     };
+  }
+
+  /** Friendly, specific validation messages for the custom-source form. */
+  function validateSourceInput(text) {
+    const raw = String(text || "").trim();
+    if (!raw) return { ok: false, error: "请输入加速源域名" };
+    if (/\s/.test(raw)) return { ok: false, error: "域名不能包含空格" };
+    if (/^http:\/\//i.test(raw)) return { ok: false, error: "只支持 https://，请把 http:// 改为 https://" };
+    if (/https?:\/\//i.test(raw.replace(/^https:\/\//i, ""))) {
+      return { ok: false, error: "请只填加速域名，不要粘贴完整下载链接" };
+    }
+    const candidate = /^https:\/\//i.test(raw) ? raw : "https://" + raw;
+    let url;
+    try { url = new URL(candidate); } catch (_) {
+      return { ok: false, error: "域名格式不对，示例：my-proxy.example.com" };
+    }
+    if (url.username || url.password) return { ok: false, error: "地址不能包含账号密码" };
+    if (url.pathname !== "/" || url.search || url.hash) {
+      return { ok: false, error: "只填域名即可，不要带路径或参数" };
+    }
+    const host = url.host.toLowerCase();
+    if (!/^[a-z0-9.-]+(?::\d{1,5})?$/.test(host) || host.includes("..")) {
+      return { ok: false, error: "域名格式不对，示例：my-proxy.example.com" };
+    }
+    if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com")) {
+      return { ok: false, error: "不能添加 GitHub 官方域名，可直接选内置的「GitHub 官方直链」" };
+    }
+    return { ok: true, source: normalizeSource(raw, "") };
   }
 
   /** Normalize settings and migrate v1 multi-select / strategy into a single selectedId. */
@@ -292,6 +321,7 @@ var GHAccel = (() => {
     summarizeRounds,
     defaultSettings,
     normalizeSource,
+    validateSourceInput,
     normalizeSettings,
     sortSources,
     pickBestSource,

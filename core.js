@@ -18,6 +18,7 @@ function createGGKDCore(api) {
     defaultSettings,
     normalizeSettings,
     normalizeSource,
+    validateSourceInput,
     pickBestSource,
     buildAcceleratedUrl,
     detectGithubDownload
@@ -26,6 +27,17 @@ function createGGKDCore(api) {
   const HISTORY_LIMIT = 8;
   let testing = false;
   let badgeTimer = null;
+  let keepAliveActive = false;
+  const lastTestAt = Object.create(null);
+
+  const SINGLE_RETEST_COOLDOWN_MS = 3000;
+
+  function startKeepAlive() {
+    if (!keepAliveActive) { keepAliveActive = true; api.keepAlive(true); }
+  }
+  function stopKeepAlive() {
+    if (keepAliveActive) { keepAliveActive = false; api.keepAlive(false); }
+  }
 
   function errorText(err) {
     const msg = (err && err.message) || "";
@@ -181,7 +193,7 @@ function createGGKDCore(api) {
     const state = await getState();
     if (testing) return { running: true, speedtest: state.speedtest, settings: state.settings };
     testing = true;
-    api.keepAlive(true);
+    startKeepAlive();
     const sources = state.settings.sources;
     const results = {};
     const globalEnd = performance.now() + PROBE_TOTAL_BUDGET_MS;
@@ -200,6 +212,7 @@ function createGGKDCore(api) {
         });
         await setBadge((i + 1) + "/" + sources.length);
         results[source.id] = compactResult(await measureSource(source, budgetMs));
+        lastTestAt[source.id] = Date.now();
       }
       // Final record holds only results + timestamp; all transient progress fields are dropped.
       const speedtest = { results, measuredAt: new Date().toISOString() };
@@ -219,7 +232,45 @@ function createGGKDCore(api) {
       await setBadge("");
       throw err;
     } finally {
-      api.keepAlive(false);
+      stopKeepAlive();
+    }
+  }
+
+  /**
+   * Single-source test uses the exact same measurement as a global run, keeps other
+   * sources' results intact, and enforces mutual exclusion + a short per-source
+   * cooldown so rapid clicking cannot distort or spam measurements.
+   */
+  async function runSingleSpeedTest(id) {
+    const state = await getState();
+    const source = state.settings.sources.find((s) => s.id === id);
+    if (!source) return { ok: false, error: "源不存在" };
+    if (testing) return { running: true, speedtest: state.speedtest };
+    const results = { ...((state.speedtest && state.speedtest.results) || {}) };
+    if (results[id] && Date.now() - (lastTestAt[id] || 0) < SINGLE_RETEST_COOLDOWN_MS) {
+      return { ok: true, cached: true, result: results[id], speedtest: state.speedtest };
+    }
+    testing = true;
+    startKeepAlive();
+    try {
+      await api.storage.set({
+        speedtest: { results, running: true, single: true, currentId: id }
+      });
+      await setBadge("测");
+      results[id] = compactResult(await measureSource(source));
+      lastTestAt[id] = Date.now();
+      const speedtest = { results, measuredAt: new Date().toISOString() };
+      await api.storage.set({ speedtest });
+      testing = false;
+      await setBadge("✓", 1500);
+      return { ok: true, speedtest, result: results[id] };
+    } catch (err) {
+      testing = false;
+      await api.storage.set({ speedtest: { results, measuredAt: new Date().toISOString() } });
+      await setBadge("");
+      throw err;
+    } finally {
+      stopKeepAlive();
     }
   }
 
@@ -249,8 +300,9 @@ function createGGKDCore(api) {
         return saveSettings({ ...state.settings, ...message.patch }, state.speedtest);
       }
       case "ADD_SOURCE": {
-        const source = normalizeSource(message.input);
-        if (!source || source.direct) return { ok: false, error: "请填 https:// 域名或前缀" };
+        const check = validateSourceInput(message.input);
+        if (!check.ok) return { ok: false, error: check.error };
+        const source = normalizeSource(message.input, message.note);
         const state = await getState();
         if (state.settings.sources.some((s) => s.id === source.id)) {
           return { ok: false, error: "该源已存在" };
@@ -292,6 +344,8 @@ function createGGKDCore(api) {
       }
       case "RUN_SPEEDTEST":
         return runSpeedTest();
+      case "RUN_SINGLE_SPEEDTEST":
+        return runSingleSpeedTest(message.id);
       case "NOTIFY_CONVERTED":
         await pushHistory({
           originalUrl: message.originalUrl,

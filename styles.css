@@ -19,7 +19,8 @@ p { margin: 0; }
 .sub { font-size: 10px; font-weight: 400; color: #656d76; margin-left: 2px; }
 #summary { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.head-tools { display: flex; align-items: center; gap: 5px; }
+.head-tools { display: flex; align-items: center; gap: 5px; flex: none; }
+.toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .toggle { display: flex; align-items: center; gap: 7px; font-weight: 600; cursor: pointer; }
 .toggle input { width: 15px; height: 15px; accent-color: #2f81f7; }
 .field { margin-top: 9px; padding-top: 9px; border-top: 1px solid #eaeef2; }
@@ -43,9 +44,6 @@ button:disabled { opacity: .55; cursor: default; }
 .link-btn:hover:not(:disabled) { background: none; text-decoration: underline; }
 .mini-btn { padding: 3px 7px; font-size: 11px; white-space: nowrap; }
 .mini-select { width: auto; padding: 3px 4px; font-size: 11px; }
-.btn-row { display: flex; gap: 6px; margin-top: 8px; }
-.btn-row button { flex: 1; padding: 5px 6px; font-size: 11px; white-space: nowrap; }
-.btn-row .primary { flex: 1.25; }
 .hint-line { margin-top: 5px; }
 .time-line { margin-top: 7px; }
 .status { font-size: 11px; color: #0969da; margin-top: 4px; min-height: 15px; }
@@ -97,6 +95,11 @@ button:disabled { opacity: .55; cursor: default; }
 }
 .spinner.is-waiting { border-color: #eaeef2; border-top-color: #d0d7de; animation: none; }
 @keyframes ggkd-spin { to { transform: rotate(360deg); } }
+.test-btn {
+  border: 1px solid #d0d7de; background: #fff; color: #0969da;
+  font-size: 10px; padding: 2px 5px; flex: none; white-space: nowrap; line-height: 1.4;
+}
+.test-btn:hover:not(:disabled) { background: #f0f7ff; border-color: #b6d7ff; }
 .del-btn { border: 0; background: none; color: #8c959f; font-size: 14px; line-height: 1; padding: 2px 3px; flex: none; }
 .del-btn:hover { color: #cf222e; background: none; }
 

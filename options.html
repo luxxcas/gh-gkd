@@ -16,10 +16,14 @@
   </header>
 
   <section class="card">
-    <label class="toggle">
-      <input type="checkbox" id="enabled">
-      <span>启用加速下载</span>
-    </label>
+    <div class="toggle-row">
+      <label class="toggle">
+        <input type="checkbox" id="enabled">
+        <span>启用加速下载</span>
+      </label>
+      <button id="speedtest-btn" class="primary mini-btn" type="button">测速并优选</button>
+    </div>
+    <p class="muted small hint-line">逐个多测几轮，自动用最快的源 · 约 30 秒，流量不大</p>
     <div class="field inline-field">
       <label for="action">点击下载链接时</label>
       <select id="action">
@@ -39,6 +43,7 @@
             <option value="speed">测速排序</option>
           </select>
           <button id="add-toggle" class="mini-btn" type="button" title="添加自定义加速源">＋ 添加</button>
+          <button id="restore-btn" class="mini-btn" type="button" title="恢复被删除的内置源">恢复内置源</button>
         </div>
       </div>
 
@@ -56,11 +61,6 @@
       <p id="measured-at" class="muted small time-line"></p>
       <p id="status" class="status"></p>
 
-      <div class="btn-row">
-        <button id="speedtest-btn" class="primary" type="button">测速优选</button>
-        <button id="restore-btn" type="button">恢复内置</button>
-      </div>
-      <p class="muted small hint-line">逐个多测几轮，自动用最快的源 · 约 30 秒，流量不大</p>
     </section>
 
     <section class="card">
@@ -76,9 +76,9 @@
       <ul class="help">
         <li>点击 GitHub Release 附件、源码包、codeload 等下载链接时，自动换成所选加速源。</li>
         <li>三种点击方式：加速下载并复制链接／仅加速下载／仅复制链接。按住 Ctrl / Shift / Alt 点击走原始直链；右键链接可「复制 GitHub 加速链接」。</li>
-        <li>加速源单选：点选即用。「测速优选」会逐个多测几轮、取中间值，自动用最快的源；拖动 ⋮⋮（或方向键）手动排序，也可切「测速排序」看排名。</li>
+        <li>加速源单选：点选即用。「测速并优选」会逐个多测几轮、取中间值，自动用最快的源；也可点每行右侧「测速」只测该源；拖动 ⋮⋮（或方向键）手动排序，也可切「测速排序」看排名。</li>
         <li>内置「GitHub 官方直链（不加速）」保留原链接，可参与测速与加速源对比。</li>
-        <li>可增删任意内置或自定义源，「恢复内置」补回被删的内置源。</li>
+        <li>可增删任意内置或自定义源，「恢复内置源」补回被删的内置源。</li>
       </ul>
     </section>
   </main>

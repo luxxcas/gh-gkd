@@ -15,10 +15,14 @@
   </header>
 
   <section class="card">
-    <label class="toggle">
-      <input type="checkbox" id="enabled">
-      <span>启用加速下载</span>
-    </label>
+    <div class="toggle-row">
+      <label class="toggle">
+        <input type="checkbox" id="enabled">
+        <span>启用加速下载</span>
+      </label>
+      <button id="speedtest-btn" class="primary mini-btn" type="button">测速并优选</button>
+    </div>
+    <p class="muted small hint-line">逐个多测几轮，自动用最快的源 · 约 30 秒，流量不大</p>
     <div class="field">
       <label for="action">点击下载链接时</label>
       <select id="action">
@@ -38,6 +42,7 @@
           <option value="speed">测速排序</option>
         </select>
         <button id="add-toggle" class="mini-btn" type="button" title="添加自定义加速源">＋ 添加</button>
+        <button id="restore-btn" class="mini-btn" type="button" title="恢复被删除的内置源">恢复内置源</button>
       </div>
     </div>
 
@@ -55,11 +60,6 @@
     <p id="measured-at" class="muted small time-line"></p>
     <p id="status" class="status"></p>
 
-    <div class="btn-row">
-      <button id="speedtest-btn" class="primary" type="button">测速优选</button>
-      <button id="restore-btn" type="button">恢复内置</button>
-    </div>
-    <p class="muted small hint-line">逐个多测几轮，自动用最快的源 · 约 30 秒，流量不大</p>
   </section>
 
   <section class="card">

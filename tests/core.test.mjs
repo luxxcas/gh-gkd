@@ -38,6 +38,14 @@ assert.equal(A.normalizeSource("https://my-proxy.example.com/?a=1"), null);
 assert.equal(A.normalizeSource("https://github.com/"), null);
 assert.equal(A.normalizeSource("https://raw.githubusercontent.com/"), null);
 assert.equal(A.normalizeSource("not a domain"), null);
+assert.equal(A.normalizeSource("my-proxy.example.com").note, "自定义源");
+assert.equal(A.normalizeSource("my-proxy.example.com", "我的备用节点").note, "我的备用节点");
+assert.equal(A.validateSourceInput("my-proxy.example.com").ok, true);
+assert.equal(A.validateSourceInput("http://my-proxy.example.com").error.includes("https"), true);
+assert.equal(A.validateSourceInput("https://my-proxy.example.com/path").error.includes("路径"), true);
+assert.equal(A.validateSourceInput("https://gh-proxy.org/https://github.com/a/b").error.includes("完整下载链接"), true);
+assert.equal(A.validateSourceInput("github.com").error.includes("GitHub 官方域名"), true);
+assert.equal(A.validateSourceInput("bad host").error.includes("空格"), true);
 
 // Default settings & URL conversion
 const def = A.defaultSettings();
@@ -153,5 +161,20 @@ const firstResult = Object.values(finalState.speedtest.results)[0];
 assert.equal(firstResult.status, "ok");
 assert.deepEqual(Object.keys(firstResult).sort(), ["speedBps", "status"]);
 assert.equal((await core.handleMessage({ type: "ADD_SOURCE", input: "github.com" })).ok, false);
+const added = await core.handleMessage({ type: "ADD_SOURCE", input: "my-proxy.example.com", note: "备用节点" });
+assert.equal(added.ok, true);
+assert.equal(store.settings.sources.find((s) => s.id === "my-proxy.example.com").note, "备用节点");
+const badAdd = await core.handleMessage({ type: "ADD_SOURCE", input: "http://my-proxy.example.com" });
+assert.equal(badAdd.ok, false);
+assert.ok(badAdd.error.includes("https"));
+
+// Single-source test: same pipeline, preserves other results, cooldown on rapid clicks.
+const single = await core.handleMessage({ type: "RUN_SINGLE_SPEEDTEST", id: "hk.gh-proxy.org" });
+assert.equal(single.ok, true);
+assert.equal(single.result.status, "ok");
+assert.equal(Object.keys(single.speedtest.results).length, A.defaultSettings().sources.length);
+const repeat = await core.handleMessage({ type: "RUN_SINGLE_SPEEDTEST", id: "hk.gh-proxy.org" });
+assert.equal(repeat.cached, true);
+assert.equal((await core.handleMessage({ type: "RUN_SINGLE_SPEEDTEST", id: "not-exist" })).ok, false);
 
 console.log("core tests passed");

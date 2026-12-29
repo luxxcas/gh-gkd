@@ -17,7 +17,7 @@ CHROMIUM = ROOT / "chromium"
 DIST = ROOT / "dist"
 SECRETS = WORKSPACE / ".local" / "secrets" / "gh-gkd"
 SHARED = ["version.js", "common.js", "core.js", "content.js", "panel.js", "styles.css", "popup.html", "options.html"]
-BETA = "0.0.1-beta4"
+BETA = "0.0.1-beta5"
 BASE_VERSION = "0.0.1"
 BETA_NUMBER = int(BETA.rsplit("beta", 1)[1])
 # Monotonic numeric version: first beta uses base version, later betas append beta number.

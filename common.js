@@ -53,21 +53,25 @@ var GHAccel = (() => {
       "1.143.17232/codium-1.143.17232-el8.x86_64.rpm"
   ];
   const PROBE_URL = PROBE_URLS[0];
-  // Adaptive multi-round steady-state sampling: each source runs up to 3 short
-  // 1.2 s windows on fresh random Range offsets, stopping early once consecutive
-  // readings converge (max/min <= 1.6). Median of rounds resists bursts/stalls,
-  // a 7 s per-source budget caps total time and 1 MB/round cap saves traffic.
+  // Fair 3-phase speedtest (all phases serial, shared benchmark file + offsets):
+  //   Pass 1: one identical 3.5 s attempt per source in quick succession, so late
+  //           sources are never starved by early slow ones and samples are close in time.
+  //   Pass 2: sources that failed Pass 1 get a retry with the same 7 s budget as a
+  //           manual single-source test, eliminating "global timeout, manual fast".
+  //   Pass 3: close top contenders get one confirmation round to filter lucky spikes.
+  // Early abort if the first 3 sources all fail with zero successes (network down).
   const PROBE_WARMUP_MS = 200;
-  const PROBE_WINDOW_MS = 1200;
+  const PROBE_WINDOW_MS = 800;
   const PROBE_MAX_BYTES = 1024 * 1024;
   const PROBE_MIN_BYTES = 16 * 1024;
   const PROBE_ROUNDS_MAX = 3;
   const PROBE_CONVERGE_RATIO = 1.6;
-  const PROBE_ROUND_TIMEOUT_MS = 4000;
-  const PROBE_TIMEOUT_MS = 7000;
-  // Total wall-clock cap for all sources combined, so adding sources never
-  // turns a bad-network run into a minute-plus stall.
-  const PROBE_TOTAL_BUDGET_MS = 35000;
+  const PROBE_ROUND_TIMEOUT_MS = 4500;
+  const PROBE_PASS_TIMEOUT_MS = 3500;
+  const PROBE_RETRY_TIMEOUT_MS = 7000;
+  const PROBE_TIMEOUT_MS = PROBE_RETRY_TIMEOUT_MS; // manual single-source budget
+  const PROBE_RETRY_TOTAL_MS = 16000;
+  const PROBE_TOTAL_BUDGET_MS = 42000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
   // Cold random offset for every round, shared across all sources in one test run.
@@ -162,33 +166,29 @@ var GHAccel = (() => {
     };
   }
 
-  /** Friendly, specific validation messages for the custom-source form. */
+  /** Strict canonical input format: https://<host>/ — one format only, no guessing. */
   function validateSourceInput(text) {
     const raw = String(text || "").trim();
-    if (!raw) return { ok: false, error: "请输入加速源域名" };
-    if (/\s/.test(raw)) return { ok: false, error: "域名不能包含空格" };
-    if (/^http:\/\//i.test(raw)) return { ok: false, error: "只支持 https://，请把 http:// 改为 https://" };
-    const bare = raw.replace(/^https:\/\//i, "");
-    if (/https?:\/\//i.test(bare)) {
-      return { ok: false, error: "请只填加速域名，不要粘贴完整下载链接" };
-    }
-    // URL parser treats pure numbers like "12345" as IPv4 shorthand; reject them.
-    if (/^\d+$/.test(bare)) {
-      return { ok: false, error: "域名格式不对，需含有效后缀，示例：my-proxy.example.com" };
-    }
-    const candidate = /^https:\/\//i.test(raw) ? raw : "https://" + raw;
+    const example = "示例：https://my-proxy.example.com/";
+    if (!raw) return { ok: false, error: "请输入 https://域名/，" + example };
+    if (/\s/.test(raw)) return { ok: false, error: "地址不能包含空格，" + example };
+    if (/^http:\/\//i.test(raw)) return { ok: false, error: "只支持 https://，请以 https:// 开头、以 / 结尾" };
+    if (!/^https:\/\//i.test(raw)) return { ok: false, error: "必须以 https:// 开头，" + example };
+    if (!raw.endsWith("/")) return { ok: false, error: "末尾必须加 /，" + example };
     let url;
-    try { url = new URL(candidate); } catch (_) {
-      return { ok: false, error: "域名格式不对，示例：my-proxy.example.com" };
+    try { url = new URL(raw); } catch (_) {
+      return { ok: false, error: "地址格式不对，" + example };
     }
-    if (url.username || url.password) return { ok: false, error: "地址不能包含账号密码" };
-    if (url.pathname !== "/" || url.search || url.hash) {
-      return { ok: false, error: "只填域名即可，不要带路径或参数" };
+    if (url.protocol !== "https:" || url.username || url.password) {
+      return { ok: false, error: "地址不能含账号密码，" + example };
     }
+    if (url.search || url.hash) return { ok: false, error: "不要带参数，" + example };
+    const body = raw.slice(8, -1);
+    if (body.includes("/")) return { ok: false, error: "只填根地址，https://域名/ 后不要加路径" };
+    // URL parser treats pure numbers like "12345" as IPv4 shorthand; reject them.
+    if (/^\d+$/.test(body)) return { ok: false, error: "域名格式不对，需含有效后缀，" + example };
     const host = url.host.toLowerCase();
-    if (!isValidHost(host)) {
-      return { ok: false, error: "域名格式不对，需含有效后缀，示例：my-proxy.example.com" };
-    }
+    if (!isValidHost(host)) return { ok: false, error: "域名格式不对，" + example };
     if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com")) {
       return { ok: false, error: "不能添加 GitHub 官方域名，可直接选内置的「GitHub 官方直链」" };
     }
@@ -378,7 +378,10 @@ var GHAccel = (() => {
     PROBE_ROUNDS_MAX,
     PROBE_CONVERGE_RATIO,
     PROBE_ROUND_TIMEOUT_MS,
+    PROBE_PASS_TIMEOUT_MS,
+    PROBE_RETRY_TIMEOUT_MS,
     PROBE_TIMEOUT_MS,
+    PROBE_RETRY_TOTAL_MS,
     PROBE_TOTAL_BUDGET_MS,
     PROBE_RANGE_SPAN,
     probeRange,

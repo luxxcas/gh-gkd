@@ -18,6 +18,9 @@ function createGGKDCore(api) {
     PROBE_ROUNDS_MAX,
     PROBE_ROUND_TIMEOUT_MS,
     PROBE_TIMEOUT_MS,
+    PROBE_PASS_TIMEOUT_MS,
+    PROBE_RETRY_TIMEOUT_MS,
+    PROBE_RETRY_TOTAL_MS,
     PROBE_TOTAL_BUDGET_MS,
     PROBE_RANGE_SPAN,
     probeRange,
@@ -267,9 +270,23 @@ function createGGKDCore(api) {
     return { status: "ok", speedBps: result.speedBps };
   }
 
+  /** One bounded probe attempt (connection + warmup + steady window in one timeout). */
+  async function probeOnce(source, plan, roundIndex, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const r = await measureRound(source, plan, roundIndex, controller.signal);
+      return { ok: true, speedBps: r.speedBps, bytes: r.bytes };
+    } catch (err) {
+      return { ok: false, error: errorText(err) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
-   * Progress is persisted to storage after each source, so reopening the popup
-   * mid-test restores finished results and the active spinner without any messages.
+   * Fair 3-phase speedtest; progress is persisted after every source so reopening
+   * the popup mid-test restores finished results and the active spinner.
    */
   async function runSpeedTest() {
     const state = await getState();
@@ -278,28 +295,80 @@ function createGGKDCore(api) {
     startKeepAlive();
     const sources = state.settings.sources;
     const results = {};
+    const samples = {};
     const plan = { ...newProbePlan(), at: Date.now() };
     await api.storage.set({ probePlan: plan });
-    const globalEnd = performance.now() + PROBE_TOTAL_BUDGET_MS;
+    const startedAt = performance.now();
+    const persist = (currentId, index, total, phase) => api.storage.set({
+      speedtest: {
+        results: { ...results }, running: true, currentId,
+        index, total, phase, probeUrl: plan.url
+      }
+    });
     try {
+      // Pass 1: one equal-budget attempt per source, close together in time.
+      // Never let a slow early source eat the budget of later sources.
+      let successes = 0;
+      let consecutiveFails = 0;
       for (let i = 0; i < sources.length; i++) {
+        if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
         const source = sources[i];
-        const leftSources = sources.length - i;
-        // Give each source up to 2x its fair share of the remaining global budget,
-        // capped by the per-source limit, so a bad run always ends within ~35 s.
-        const budgetMs = Math.max(1500, Math.min(
-          PROBE_TIMEOUT_MS,
-          (Math.max(0, globalEnd - performance.now()) / leftSources) * 2
-        ));
-        await api.storage.set({
-          speedtest: {
-            results: { ...results }, running: true, currentId: source.id,
-            index: i + 1, total: sources.length, probeUrl: plan.url
-          }
-        });
+        await persist(source.id, i + 1, sources.length, "measure");
         await setBadge(String(i + 1), "GGKD · 测速中 " + (i + 1) + "/" + sources.length);
-        results[source.id] = compactResult(await measureSource(source, plan, budgetMs));
-        lastTestAt[source.id] = Date.now();
+        const r = await probeOnce(source, plan, 0, PROBE_PASS_TIMEOUT_MS);
+        if (r.ok) {
+          results[source.id] = { status: "ok", speedBps: r.speedBps };
+          samples[source.id] = [r.speedBps];
+          successes++;
+          consecutiveFails = 0;
+        } else {
+          results[source.id] = { status: "error", error: r.error };
+          consecutiveFails++;
+        }
+      }
+      // Systemic outage: stop early instead of spending another minute on dead links.
+      if (!successes && consecutiveFails >= 3) {
+        const speedtest = { results, measuredAt: new Date().toISOString(), aborted: true };
+        await api.storage.set({ speedtest });
+        testing = false;
+        await setBadge("!", "GGKD · 当前网络不可用", 2000);
+        return { speedtest, aborted: true };
+      }
+      // Pass 2: failed sources get the same 7 s budget as a manual single-source
+      // test, so "global timeout but manual fast" cannot happen from budgeting.
+      const failed = sources.filter((s) => results[s.id] && results[s.id].status === "error");
+      const retryEnd = performance.now() + PROBE_RETRY_TOTAL_MS;
+      for (let i = 0; i < failed.length; i++) {
+        if (performance.now() > retryEnd || performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
+        const source = failed[i];
+        await persist(source.id, i + 1, failed.length, "retry");
+        await setBadge(String(i + 1), "GGKD · 补测 " + (i + 1) + "/" + failed.length);
+        const r = await probeOnce(source, plan, 1, PROBE_RETRY_TIMEOUT_MS);
+        if (r.ok) {
+          results[source.id] = { status: "ok", speedBps: r.speedBps };
+          samples[source.id] = [r.speedBps];
+        }
+      }
+      // Pass 3: confirm close top contenders with one extra round to filter spikes.
+      const okSources = sources
+        .filter((s) => results[s.id] && results[s.id].status === "ok")
+        .sort((a, b) => results[b.id].speedBps - results[a.id].speedBps);
+      const bestSpeed = okSources.length ? results[okSources[0].id].speedBps : 0;
+      const contenders = okSources.filter((s) => results[s.id].speedBps >= bestSpeed / 1.4).slice(0, 2);
+      for (let i = 0; i < contenders.length; i++) {
+        if (performance.now() - startedAt > PROBE_TOTAL_BUDGET_MS) break;
+        const source = contenders[i];
+        await persist(source.id, i + 1, contenders.length, "confirm");
+        await setBadge("核", "GGKD · 复核 " + (i + 1) + "/" + contenders.length);
+        const r = await probeOnce(source, plan, 2, PROBE_PASS_TIMEOUT_MS);
+        if (r.ok && samples[source.id]) {
+          samples[source.id].push(r.speedBps);
+          const sorted = samples[source.id].slice().sort((a, b) => a - b);
+          results[source.id] = { status: "ok", speedBps: sorted[Math.floor(sorted.length / 2)] };
+        }
+      }
+      for (const source of sources) {
+        if (results[source.id] && results[source.id].status === "ok") lastTestAt[source.id] = Date.now();
       }
       // Final record holds only results + timestamp; all transient progress fields are dropped.
       const speedtest = { results, measuredAt: new Date().toISOString() };

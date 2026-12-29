@@ -40,17 +40,21 @@ assert.equal(A.normalizeSource("https://raw.githubusercontent.com/"), null);
 assert.equal(A.normalizeSource("not a domain"), null);
 assert.equal(A.normalizeSource("my-proxy.example.com").note, "自定义源");
 assert.equal(A.normalizeSource("my-proxy.example.com", "我的备用节点").note, "我的备用节点");
-assert.equal(A.validateSourceInput("my-proxy.example.com").ok, true);
-assert.equal(A.validateSourceInput("http://my-proxy.example.com").error.includes("https"), true);
-assert.equal(A.validateSourceInput("https://my-proxy.example.com/path").error.includes("路径"), true);
-assert.equal(A.validateSourceInput("https://gh-proxy.org/https://github.com/a/b").error.includes("完整下载链接"), true);
-assert.equal(A.validateSourceInput("github.com").error.includes("GitHub 官方域名"), true);
-assert.equal(A.validateSourceInput("bad host").error.includes("空格"), true);
-assert.equal(A.validateSourceInput("asdf").ok, false);
-assert.equal(A.validateSourceInput("12345").ok, false);
-assert.equal(A.validateSourceInput("foo..bar.com").ok, false);
-assert.equal(A.validateSourceInput("-bad.com").ok, false);
-assert.equal(A.validateSourceInput("999.999.999.999").ok, false);
+// Strict single input format: https://<host>/
+assert.equal(A.validateSourceInput("https://my-proxy.example.com/").ok, true);
+assert.equal(A.validateSourceInput("https://my-proxy.example.com").error.includes("末尾必须加 /"), true);
+assert.equal(A.validateSourceInput("my-proxy.example.com").error.includes("https:// 开头"), true);
+assert.equal(A.validateSourceInput("https://my-proxy.example.com/path/").error.includes("路径"), true);
+assert.equal(A.validateSourceInput("https://gh-proxy.org/https://github.com/a/b").error.includes("末尾必须加 /"), true);
+assert.equal(A.validateSourceInput("https://gh-proxy.org/https://github.com/a/b/").error.includes("路径"), true);
+assert.equal(A.validateSourceInput("https://github.com/").error.includes("GitHub 官方域名"), true);
+assert.equal(A.validateSourceInput("http://my-proxy.example.com/").error.includes("https://"), true);
+assert.equal(A.validateSourceInput("https://bad host/").error.includes("空格"), true);
+assert.equal(A.validateSourceInput("https://asdf/").ok, false);
+assert.equal(A.validateSourceInput("https://12345/").ok, false);
+assert.equal(A.validateSourceInput("https://foo..bar.com/").ok, false);
+assert.equal(A.validateSourceInput("https://-bad.com/").ok, false);
+assert.equal(A.validateSourceInput("https://999.999.999.999/").ok, false);
 assert.equal(A.validateSourceInput("https://my-proxy.example.com:8443/").ok, true);
 
 // Default settings & URL conversion
@@ -100,14 +104,17 @@ assert.equal(A.normalizeSettings({ selected: ["cdn.gh-proxy.org", "hk.gh-proxy.o
 
 // Adaptive multi-round steady-state probe parameters
 assert.equal(A.PROBE_WARMUP_MS, 200);
-assert.equal(A.PROBE_WINDOW_MS, 1200);
+assert.equal(A.PROBE_WINDOW_MS, 800);
 assert.equal(A.PROBE_MAX_BYTES, 1024 * 1024);
 assert.equal(A.PROBE_MIN_BYTES, 16 * 1024);
 assert.equal(A.PROBE_ROUNDS_MAX, 3);
 assert.equal(A.PROBE_CONVERGE_RATIO, 1.6);
-assert.equal(A.PROBE_ROUND_TIMEOUT_MS, 4000);
+assert.equal(A.PROBE_ROUND_TIMEOUT_MS, 4500);
+assert.equal(A.PROBE_PASS_TIMEOUT_MS, 3500);
+assert.equal(A.PROBE_RETRY_TIMEOUT_MS, 7000);
 assert.equal(A.PROBE_TIMEOUT_MS, 7000);
-assert.equal(A.PROBE_TOTAL_BUDGET_MS, 35000);
+assert.equal(A.PROBE_RETRY_TOTAL_MS, 16000);
+assert.equal(A.PROBE_TOTAL_BUDGET_MS, 42000);
 
 // Median + convergence resist jitter/stalls
 const stable = A.summarizeRounds([1.0, 1.25, 1.4].map((x) => x * 1024 * 1024));
@@ -190,23 +197,24 @@ const svcCtx = {
 vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), svcCtx);
 const core = svcCtx.createGGKDCore(api);
 await core.handleMessage({ type: "RUN_SPEEDTEST" });
-const partialWrites = writes.filter((w) => w.speedtest && w.speedtest.running);
-assert.equal(partialWrites.length, A.defaultSettings().sources.length);
-assert.ok(partialWrites[0].speedtest.currentId);
-assert.equal(partialWrites[partialWrites.length - 1].speedtest.total, A.defaultSettings().sources.length);
+const passWrites = writes.filter((w) => w.speedtest && w.speedtest.running && w.speedtest.phase === "measure");
+assert.equal(passWrites.length, A.defaultSettings().sources.length);
+assert.ok(passWrites[0].speedtest.currentId);
+assert.equal(passWrites[passWrites.length - 1].speedtest.total, A.defaultSettings().sources.length);
+assert.ok(writes.some((w) => w.speedtest && w.speedtest.phase === "confirm"));
 const finalState = await core.handleMessage({ type: "GET_STATE" });
 assert.deepEqual(Object.keys(finalState.speedtest).sort(), ["measuredAt", "results"]);
 assert.equal(Object.keys(finalState.speedtest.results).length, A.defaultSettings().sources.length);
 const firstResult = Object.values(finalState.speedtest.results)[0];
 assert.equal(firstResult.status, "ok");
 assert.deepEqual(Object.keys(firstResult).sort(), ["speedBps", "status"]);
-assert.equal((await core.handleMessage({ type: "ADD_SOURCE", input: "github.com" })).ok, false);
-const added = await core.handleMessage({ type: "ADD_SOURCE", input: "my-proxy.example.com", note: "备用节点" });
+assert.equal((await core.handleMessage({ type: "ADD_SOURCE", input: "https://github.com/" })).ok, false);
+const added = await core.handleMessage({ type: "ADD_SOURCE", input: "https://my-proxy.example.com/", note: "备用节点" });
 assert.equal(added.ok, true);
 assert.equal(store.settings.sources.find((s) => s.id === "my-proxy.example.com").note, "备用节点");
-const badAdd = await core.handleMessage({ type: "ADD_SOURCE", input: "http://my-proxy.example.com" });
+const badAdd = await core.handleMessage({ type: "ADD_SOURCE", input: "my-proxy.example.com" });
 assert.equal(badAdd.ok, false);
-assert.ok(badAdd.error.includes("https"));
+assert.ok(badAdd.error.includes("https:// 开头"));
 
 // Single-source test: same pipeline, preserves other results, cooldown on rapid clicks.
 const single = await core.handleMessage({ type: "RUN_SINGLE_SPEEDTEST", id: "hk.gh-proxy.org" });
@@ -242,8 +250,7 @@ assert.equal(picked.selectedId, chosen);
 assert.equal((await core.handleMessage({ type: "GET_STATE" })).settings.selectedId, chosen);
 
 // Unified badge: plain progress number + full x/y tooltip on both browsers.
-const progressBadges = badges.filter((b) => /^\d+$/.test(b.text));
-assert.equal(progressBadges.length, 10);
+const progressBadges = badges.filter((b) => /^\d+$/.test(b.text)).slice(0, 10);
 assert.deepEqual(progressBadges.map((b) => b.text), ["1","2","3","4","5","6","7","8","9","10"]);
 assert.equal(progressBadges[9].title, "GGKD · 测速中 10/10");
 assert.deepEqual(badges[badges.length - 1], { text: "✓", title: "GGKD" });
@@ -254,5 +261,35 @@ await core.handleMessage({ type: "UPDATE_SETTINGS", patch: { selectedId: beforeD
 const del = await core.handleMessage({ type: "DELETE_SOURCE", id: beforeDelete.sources[1].id });
 assert.equal(del.ok, true);
 assert.equal(store.settings.selectedId, beforeDelete.sources[0].id);
+
+// Regression: early failures must not starve later sources, and failures get a
+// full-budget retry so global results agree with manual single-source tests.
+const retryStore = { settings: A.defaultSettings(), speedtest: null, history: [] };
+let retryCalls = 0;
+const retryApi = {
+  storage: {
+    get: async (d) => ({ ...d, ...retryStore }),
+    set: async (v) => Object.assign(retryStore, v)
+  },
+  setBadge: async () => {}, writeClipboard: async () => true,
+  keepAlive: () => {}, getVersion: () => "0.0.1-beta4", openUrl: () => {}, createMenu: () => {}
+};
+const retryCtx = {
+  GHAccel: A, performance, setTimeout, clearTimeout, AbortController, Uint8Array,
+  fetch: async (url, opts) => {
+    retryCalls++;
+    const host = url.split("/")[2];
+    const failedFirst = ["cdn.gh-proxy.org", "v4.gh-proxy.org", "hk.gh-proxy.org"].includes(host);
+    if (failedFirst && retryCalls <= 3) throw new Error("connect failed");
+    return { status: 206, ok: true, body: { getReader: fakeReader } };
+  }
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), retryCtx);
+const retryCore = retryCtx.createGGKDCore(retryApi);
+const retryRes = await retryCore.handleMessage({ type: "RUN_SPEEDTEST" });
+assert.equal(retryRes.aborted, undefined);
+assert.equal(Object.keys(retryRes.speedtest.results).length, A.defaultSettings().sources.length);
+assert.equal(retryRes.speedtest.results["cdn.gh-proxy.org"].status, "ok");
+assert.equal(retryRes.speedtest.results["hk.gh-proxy.org"].status, "ok");
 
 console.log("core tests passed");

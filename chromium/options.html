@@ -56,12 +56,12 @@
       </div>
 
       <form id="add-form" class="add-form" hidden>
-        <input id="source-input" type="text" placeholder="示例：my-proxy.example.com（也可填 https://...）" autocomplete="off">
+        <input id="source-input" type="text" placeholder="https://my-proxy.example.com/" autocomplete="off">
         <div class="add-row">
           <input id="note-input" type="text" placeholder="备注（可选），如：备用节点" maxlength="40" autocomplete="off">
           <button type="submit" class="primary mini-btn">添加</button>
         </div>
-        <p class="muted small hint-line">只填域名即可，https:// 和末尾 / 都会由插件自动补全；添加后可点该行「测速」确认可用</p>
+        <p class="muted small hint-line">固定格式：以 https:// 开头、以 / 结尾；添加后可点该行「测速」确认可用</p>
         <p id="source-error" class="error-text"></p>
       </form>
 

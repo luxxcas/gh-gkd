@@ -227,6 +227,10 @@ assert.deepEqual(secondPass, firstPass.filter((id) => id !== "ghproxy.net").reve
 assert.ok(sampleWrites[0].speedtest.currentId);
 assert.equal(sampleWrites[0].speedtest.total, A.defaultSettings().sources.length);
 assert.equal(sampleWrites[0].speedtest.order.length, A.defaultSettings().sources.length);
+// Regression: live progress writes must carry completed results so the popup
+// shows measured speeds (not blank "waiting" rows) during a global test.
+assert.ok(sampleWrites.some((w) => Object.keys(w.speedtest.results || {}).length > 0),
+  "progress must include provisional results");
 const probeLog = JSON.parse(store.probeLog);
 assert.equal(Object.keys(probeLog.samples).length, A.defaultSettings().sources.length);
 assert.ok(probeLog.plan && probeLog.plan.url && probeLog.plan.offsets.length === P.PROBE_ROUNDS_MAX);

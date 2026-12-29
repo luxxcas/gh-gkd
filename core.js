@@ -110,14 +110,15 @@ function createGGKDCore(api) {
     return "连接失败";
   }
 
-  async function setBadge(text, clearAfterMs) {
+  /** Single unified badge: a short progress number, with x/y in the hover tooltip. */
+  async function setBadge(text, tooltip, clearAfterMs) {
     if (badgeTimer) clearTimeout(badgeTimer);
     badgeTimer = null;
     try {
-      await api.setBadge(text);
+      await api.setBadge(text, tooltip || "GGKD");
       if (text && clearAfterMs) {
         badgeTimer = setTimeout(() => {
-          api.setBadge("").catch(() => {});
+          api.setBadge("", "GGKD").catch(() => {});
           badgeTimer = null;
         }, clearAfterMs);
       }
@@ -296,7 +297,7 @@ function createGGKDCore(api) {
             index: i + 1, total: sources.length, probeUrl: plan.url
           }
         });
-        await setBadge((i + 1) + "/" + sources.length);
+        await setBadge(String(i + 1), "GGKD · 测速中 " + (i + 1) + "/" + sources.length);
         results[source.id] = compactResult(await measureSource(source, plan, budgetMs));
         lastTestAt[source.id] = Date.now();
       }
@@ -310,7 +311,7 @@ function createGGKDCore(api) {
         ? await saveSettings({ ...current.settings, selectedId: bestId }, speedtest)
         : current.settings;
       testing = false;
-      await setBadge("✓", 1500);
+      await setBadge("✓", "GGKD", 1500);
       return { speedtest, settings };
     } catch (err) {
       testing = false;
@@ -343,13 +344,13 @@ function createGGKDCore(api) {
       await api.storage.set({
         speedtest: { results, running: true, single: true, currentId: id, probeUrl: plan.url }
       });
-      await setBadge("测");
+      await setBadge("测", "GGKD · 单源测速中");
       results[id] = compactResult(await measureSource(source, plan));
       lastTestAt[id] = Date.now();
       const speedtest = { results, measuredAt: new Date().toISOString() };
       await api.storage.set({ speedtest });
       testing = false;
-      await setBadge("✓", 1500);
+      await setBadge("✓", "GGKD", 1500);
       return { ok: true, speedtest, result: results[id] };
     } catch (err) {
       testing = false;
@@ -373,7 +374,7 @@ function createGGKDCore(api) {
     await pushHistory({
       originalUrl: detected.href, acceleratedUrl, sourceId: id, at: new Date().toISOString()
     });
-    await setBadge("✓", 1500);
+    await setBadge("✓", "GGKD", 1500);
     return { ok: true, copied, acceleratedUrl, sourceId: id };
   }
 
@@ -404,7 +405,11 @@ function createGGKDCore(api) {
         if (state.settings.sources.length <= 1) return { ok: false, error: "至少保留一个源" };
         const sources = state.settings.sources.filter((s) => s.id !== message.id);
         if (sources.length === state.settings.sources.length) return { ok: false, error: "源不存在" };
-        return { ok: true, settings: await saveSettings({ ...state.settings, sources }, state.speedtest) };
+        const selectedId = state.settings.selectedId === message.id ? sources[0].id : state.settings.selectedId;
+        return {
+          ok: true,
+          settings: await saveSettings({ ...state.settings, sources, selectedId }, state.speedtest)
+        };
       }
       case "RESTORE_BUILTINS": {
         const state = await getState();
@@ -451,7 +456,7 @@ function createGGKDCore(api) {
           sourceId: message.sourceId,
           at: new Date().toISOString()
         });
-        await setBadge("✓", 1500);
+        await setBadge("✓", "GGKD", 1500);
         return { ok: true };
       case "RECORD_COPY":
         return convertLink(message.url, message.sourceId);
@@ -470,7 +475,7 @@ function createGGKDCore(api) {
     if (!url) return;
     if (!/^https?:\/\//i.test(url)) url = "https://" + url;
     const detected = detectGithubDownload(url, "https://github.com/", false);
-    if (!detected) return setBadge("!", 1500);
+    if (!detected) return setBadge("!", "GGKD", 1500);
     await convertLink(detected.href);
   }
 

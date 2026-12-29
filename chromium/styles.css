@@ -99,7 +99,8 @@ button:disabled { opacity: .55; cursor: default; }
 .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .mini-select { width: auto; padding: 3px 4px; font-size: 11px; }
 .hint-line { margin-top: 5px; }
-.time-line { margin-top: 7px; }
+.time-line { margin-top: 7px; margin-bottom: 10px; }
+.probe-note { font-size: 10px; color: var(--faint); }
 .error-text { color: var(--error); font-size: 11px; }
 .error-text:empty { display: none; }
 

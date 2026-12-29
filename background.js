@@ -29,18 +29,10 @@
       get: (defaults) => browser.storage.local.get(defaults),
       set: (values) => browser.storage.local.set(values)
     },
-    setBadge: async (text) => {
-      // Firefox badge space fits ~4 chars; with >=10 sources x/y (e.g. "10/10")
-      // clips the trailing digits. Show a compact index and keep full progress in tooltip.
-      const value = typeof GHAccel !== "undefined" ? GHAccel.compactBadge(text) : String(text || "");
-      await browser.browserAction.setBadgeText({ text: value });
-      const fraction = /^(\d+)\/(\d+)$/.exec(String(text || ""));
-      try {
-        await browser.browserAction.setTitle({
-          title: fraction ? "GGKD · 测速中 " + fraction[1] + "/" + fraction[2] : "GGKD"
-        });
-      } catch (_) {}
-      if (value) await browser.browserAction.setBadgeBackgroundColor({ color: "#2F81F7" });
+    setBadge: async (text, title) => {
+      await browser.browserAction.setBadgeText({ text: String(text || "") });
+      try { await browser.browserAction.setTitle({ title: title || "GGKD" }); } catch (_) {}
+      if (text) await browser.browserAction.setBadgeBackgroundColor({ color: "#2F81F7" });
     },
     writeClipboard,
     keepAlive: () => {},

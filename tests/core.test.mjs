@@ -155,12 +155,13 @@ assert.equal(A.fileNameFromUrl(original + "?token=abc"), "app.zip");
 // reopening the popup mid-test restores finished results instead of "waiting".
 const store = { settings: A.defaultSettings(), speedtest: null, history: [] };
 const writes = [];
+const badges = [];
 const api = {
   storage: {
     get: async (defaults) => ({ ...defaults, ...store }),
     set: async (values) => { Object.assign(store, values); writes.push(values); }
   },
-  setBadge: async () => {},
+  setBadge: async (text, title) => { badges.push({ text, title }); },
   writeClipboard: async () => true,
   keepAlive: () => {},
   getVersion: () => "0.0.1-beta1",
@@ -240,12 +241,18 @@ const picked = await core.handleMessage({ type: "UPDATE_SETTINGS", patch: { sele
 assert.equal(picked.selectedId, chosen);
 assert.equal((await core.handleMessage({ type: "GET_STATE" })).settings.selectedId, chosen);
 
-// Firefox badge compaction: keep x/y when <=3 chars, show index when 10 sources.
-assert.equal(A.compactBadge("1/6"), "1/6");
-assert.equal(A.compactBadge("9/9"), "9/9");
-assert.equal(A.compactBadge("1/10"), "1");
-assert.equal(A.compactBadge("10/10"), "10");
-assert.equal(A.compactBadge("✓"), "✓");
-assert.equal(A.compactBadge(""), "");
+// Unified badge: plain progress number + full x/y tooltip on both browsers.
+const progressBadges = badges.filter((b) => /^\d+$/.test(b.text));
+assert.equal(progressBadges.length, 10);
+assert.deepEqual(progressBadges.map((b) => b.text), ["1","2","3","4","5","6","7","8","9","10"]);
+assert.equal(progressBadges[9].title, "GGKD · 测速中 10/10");
+assert.deepEqual(badges[badges.length - 1], { text: "✓", title: "GGKD" });
+
+// Deleting the selected source must persist a valid replacement selection.
+const beforeDelete = (await core.handleMessage({ type: "GET_STATE" })).settings;
+await core.handleMessage({ type: "UPDATE_SETTINGS", patch: { selectedId: beforeDelete.sources[1].id } });
+const del = await core.handleMessage({ type: "DELETE_SOURCE", id: beforeDelete.sources[1].id });
+assert.equal(del.ok, true);
+assert.equal(store.settings.selectedId, beforeDelete.sources[0].id);
 
 console.log("core tests passed");

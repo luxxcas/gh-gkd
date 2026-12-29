@@ -1,12 +1,12 @@
 {
   "manifest_version": 2,
   "name": "GGKD",
-  "version": "0.0.1.3",
+  "version": "0.0.1.4",
   "description": "点击 GitHub 下载链接自动换用加速源，支持测速优选与复制链接。",
   "browser_specific_settings": {
     "gecko": {
       "id": "ggkd@luxxcas",
-      "strict_min_version": "140.0",
+      "strict_min_version": "142.0",
       "data_collection_permissions": {
         "required": [
           "none"

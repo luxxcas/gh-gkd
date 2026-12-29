@@ -37,8 +37,9 @@ const core = createGGKDCore({
     get: (defaults) => chrome.storage.local.get(defaults),
     set: (values) => chrome.storage.local.set(values)
   },
-  setBadge: async (text) => {
-    await chrome.action.setBadgeText({ text });
+  setBadge: async (text, title) => {
+    await chrome.action.setBadgeText({ text: String(text || "") });
+    try { await chrome.action.setTitle({ title: title || "GGKD" }); } catch (_) {}
     if (text) await chrome.action.setBadgeBackgroundColor({ color: "#2F81F7" });
   },
   writeClipboard,

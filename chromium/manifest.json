@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "GGKD",
   "minimum_chrome_version": "120.0",
-  "version": "0.0.1.3",
+  "version": "0.0.1.4",
   "description": "点击 GitHub 下载链接自动换用加速源，支持测速优选与复制链接。",
   "icons": {
     "48": "icons/icon-48.png",
@@ -44,5 +44,6 @@
   ],
   "host_permissions": [
     "<all_urls>"
-  ]
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxyJF1OvWthqYabxb3NTuve+D9Rk3roz41MrROa4l6OvdpmdQinISw3mHHoazz1orEBMb5B0sHGwnRHpQ9brIOqXbq1L60bhyaTSuHnIN4be579vZ6URxbPFGqSWqFHjcs2uRqeoOwm2iNJhvWFUZ1KWrX3yc/uuFIZb7HRyq7NZLc1qLehV+/SojQRum6rUXWTmv5Pld59zErBXp7wNEjLPth+dXLJulO6GA5DF9rtdXR/UqR9nXdZtfykqtZQvZDdntBx2j/dFLGoa79lgIbl6SlK2k6ob59e1Z5LskBsrXckDlJdS7QaucS6jRquDr9LgX0NAkYbzBoWjAat7lHwIDAQAB"
 }

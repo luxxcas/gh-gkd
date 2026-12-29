@@ -91,6 +91,12 @@ button:disabled { opacity: .55; cursor: default; }
 .link-btn { border: 0; background: none; color: var(--accent); padding: 0 2px; font-size: 11px; }
 .link-btn:hover:not(:disabled) { background: none; text-decoration: underline; }
 .mini-btn { padding: 3px 7px; font-size: 11px; white-space: nowrap; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border-radius: 6px;
+  border: 1px solid transparent; background: none; color: var(--muted);
+}
+.icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .mini-select { width: auto; padding: 3px 4px; font-size: 11px; }
 .hint-line { margin-top: 5px; }
 .time-line { margin-top: 7px; }

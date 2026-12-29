@@ -1,0 +1,18 @@
+{
+  "addons": {
+    "ggkd@luxxcas": {
+      "updates": [
+        {
+          "version": "2.1.0.13",
+          "update_link": "https://github.com/luxxcas/gh-gkd/releases/download/v2.1.0-beta13/ggkd-2.1.0-beta13-firefox.xpi",
+          "update_hash": "sha256:fb4d7983b9654b81a676ad1ef93fc0470b7b2ca9dce555e165ffd51be5be6360",
+          "applications": {
+            "gecko": {
+              "strict_min_version": "140.0"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

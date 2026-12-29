@@ -58,22 +58,32 @@ function createGGKDCore(api) {
   }
 
   async function checkUpdate() {
-    const response = await fetch("https://api.github.com/repos/luxxcas/gh-gkd/releases?per_page=20", {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "GGKD" },
-      cache: "no-store"
-    });
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    const list = await response.json();
-    if (!Array.isArray(list) || !list.length) return { ok: true, latest: null };
     const current = api.getVersion();
-    let best = null;
-    for (const item of list) {
-      const tag = item.tag_name || "";
-      if (compareTags(tag, current) > 0 && (!best || compareTags(tag, best.tag) > 0)) {
-        best = { tag, url: item.html_url, prerelease: !!item.prerelease };
+    try {
+      const response = await fetch("https://api.github.com/repos/luxxcas/gh-gkd/releases?per_page=20", {
+        headers: { Accept: "application/vnd.github+json", "User-Agent": "GGKD" },
+        cache: "no-store"
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const list = await response.json();
+      if (!Array.isArray(list) || !list.length) throw new Error("暂无发布信息");
+      let best = null;
+      for (const item of list) {
+        const tag = item.tag_name || "";
+        if (compareTags(tag, current) > 0 && (!best || compareTags(tag, best.tag) > 0)) {
+          best = { tag, url: item.html_url, prerelease: !!item.prerelease };
+        }
       }
+      await api.storage.set({
+        updateCheck: { at: Date.now(), checkedVersion: current, latest: best, failed: false }
+      });
+      return { ok: true, current, latest: best };
+    } catch (err) {
+      await api.storage.set({
+        updateCheck: { at: Date.now(), checkedVersion: current, latest: null, failed: true }
+      });
+      return { ok: false, error: errorText(err) };
     }
-    return { ok: true, current, latest: best };
   }
 
   function errorText(err) {
@@ -413,6 +423,12 @@ function createGGKDCore(api) {
       case "OPEN_URL":
         if (message.url && /^https:\/\//i.test(message.url)) api.openUrl(message.url);
         return { ok: true };
+      case "EXPORT_SETTINGS":
+        return (await getState()).settings;
+      case "IMPORT_SETTINGS": {
+        if (!message.data || typeof message.data !== "object") return { ok: false, error: "配置格式不对" };
+        return { ok: true, settings: await saveSettings(normalizeSettings(message.data), null) };
+      }
       case "NOTIFY_CONVERTED":
         await pushHistory({
           originalUrl: message.originalUrl,

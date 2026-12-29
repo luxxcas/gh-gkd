@@ -12,6 +12,12 @@
 
   const $ = (id) => document.getElementById(id);
   const send = (message) => browser.runtime.sendMessage(message).catch(() => null);
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const IS_MAC = /Mac|iPhone|iPad/i.test(navigator.platform || "") || /Mac OS X/i.test(navigator.userAgent || "");
+  const BYPASS_HINT = IS_MAC
+    ? "⌘ / ⇧ / ⌥ + 点击走原始直链；"
+    : "Ctrl / Shift / Alt + 点击走原始直链；";
   let state = {
     settings: defaultSettings(),
     speedtest: null,
@@ -43,6 +49,36 @@
     render();
   }
 
+  let updateUrl = "";
+  let checkingUpdate = false;
+  function showUpdateBanner(latest) {
+    updateUrl = latest.url;
+    $("update-text").textContent = "发现新版本 v" + latest.tag.replace(/^v/, "");
+    $("update-banner").hidden = false;
+  }
+  async function checkForUpdate(auto) {
+    if (checkingUpdate) return;
+    checkingUpdate = true;
+    const btn = $("update-check-btn");
+    btn.disabled = true;
+    btn.textContent = "检查中…";
+    const res = await send({ type: "CHECK_UPDATE" });
+    btn.disabled = false;
+    btn.textContent = "检查更新";
+    checkingUpdate = false;
+    if (!res || !res.ok) {
+      setStatus(auto ? "自动检查更新失败，可稍后手动重试" : "检查更新失败，请稍后重试", true);
+      return;
+    }
+    if (res.latest) {
+      showUpdateBanner(res.latest);
+      setStatus("发现新版本 v" + res.latest.tag.replace(/^v/, ""));
+    } else {
+      $("update-banner").hidden = true;
+      if (!auto) setStatus("已是最新版本");
+    }
+  }
+
   let toastEl = null;
   let toastTimer = null;
   function setStatus(text, isError) {
@@ -57,8 +93,36 @@
     toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
   }
 
+  function setThemeIcon(dark) {
+    const btn = $("theme-toggle");
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    if (dark) {
+      const circle = document.createElementNS(SVG_NS, "circle");
+      circle.setAttribute("cx", "12"); circle.setAttribute("cy", "12"); circle.setAttribute("r", "4");
+      const rays = document.createElementNS(SVG_NS, "path");
+      rays.setAttribute("d", "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4");
+      svg.append(circle, rays);
+    } else {
+      const moon = document.createElementNS(SVG_NS, "path");
+      moon.setAttribute("d", "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z");
+      svg.appendChild(moon);
+    }
+    btn.replaceChildren(svg);
+    btn.title = dark ? "切换到亮色主题" : "切换到暗色主题";
+  }
+
   function applyTheme(theme) {
-    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+    const dark = theme === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    setThemeIcon(dark);
   }
 
   function renderSummary() {
@@ -66,7 +130,10 @@
     applyTheme(settings.theme);
     $("version").textContent = "v" + (typeof GGKD_RELEASE_TAG === "string"
       ? GGKD_RELEASE_TAG : browser.runtime.getManifest().version);
-    $("theme-toggle").textContent = settings.theme === "dark" ? "亮色" : "暗色";
+    if ($("bypass-hint")) $("bypass-hint").textContent = IS_MAC
+      ? "⌘ / ⇧ / ⌥ + 点击走原始直链"
+      : "Ctrl / Shift / Alt + 点击走原始直链";
+    if ($("bypass-help")) $("bypass-help").textContent = BYPASS_HINT;
     $("enabled").checked = settings.enabled;
     $("action").value = settings.action;
     $("sort-mode").value = settings.sortMode;
@@ -228,33 +295,43 @@
       update({ theme: state.settings.theme === "dark" ? "light" : "dark" });
     });
 
-    let updateUrl = "";
-    $("update-check-btn").addEventListener("click", async () => {
-      const btn = $("update-check-btn");
-      btn.disabled = true;
-      btn.textContent = "检查中…";
-      const res = await send({ type: "CHECK_UPDATE" });
-      btn.disabled = false;
-      btn.textContent = "检查更新";
-      const banner = $("update-banner");
-      if (!res || !res.ok) {
-        setStatus("检查失败，请稍后重试", true);
-        return;
-      }
-      if (res.latest) {
-        updateUrl = res.latest.url;
-        $("update-text").textContent = "发现新版本 v" + res.latest.tag.replace(/^v/, "");
-        banner.hidden = false;
-        setStatus("发现新版本 v" + res.latest.tag.replace(/^v/, ""));
-      } else {
-        banner.hidden = true;
-        setStatus("已是最新版本");
-      }
-    });
+    $("update-check-btn").addEventListener("click", () => checkForUpdate(false));
     $("update-link").addEventListener("click", (e) => {
       e.preventDefault();
       if (updateUrl) send({ type: "OPEN_URL", url: updateUrl });
     });
+
+    if ($("export-btn")) {
+      $("export-btn").addEventListener("click", async () => {
+        const settings = await send({ type: "EXPORT_SETTINGS" });
+        if (!settings) return setStatus("导出失败", true);
+        const blob = new Blob([JSON.stringify(settings, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "ggkd-settings.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        setStatus("已导出配置");
+      });
+      $("import-btn").addEventListener("click", () => $("import-file").click());
+      $("import-file").addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = "";
+        if (!file) return;
+        try {
+          const data = JSON.parse(await file.text());
+          const res = await send({ type: "IMPORT_SETTINGS", data });
+          if (res && res.ok) {
+            await load();
+            setStatus("已导入配置");
+          } else {
+            setStatus((res && res.error) || "配置格式不对", true);
+          }
+        } catch (_) {
+          setStatus("配置文件无法解析", true);
+        }
+      });
+    }
 
     $("add-toggle").addEventListener("click", () => {
       const form = $("add-form");
@@ -446,6 +523,17 @@
     });
   }
 
+  async function maybeDailyUpdateCheck() {
+    const check = state.updateCheck;
+    const current = $("version").textContent.replace(/^v/, "");
+    const stale = !check || Date.now() - check.at >= 86400000 || check.checkedVersion !== current;
+    if (!stale && check.latest) {
+      showUpdateBanner(check.latest);
+      return;
+    }
+    if (stale) await checkForUpdate(true);
+  }
+
   bindEvents();
-  load();
+  load().then(maybeDailyUpdateCheck);
 })();

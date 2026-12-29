@@ -57,9 +57,11 @@ assert.equal(A.validateSourceInput("https://my-proxy.example.com:8443/").ok, tru
 const def = A.defaultSettings();
 assert.equal(def.action, "open-copy");
 assert.equal(def.selectedId, "cdn.gh-proxy.org");
-assert.equal(def.sources.length, 10);
+assert.equal(def.sources.length, 8);
 assert.equal(def.sources.filter((s) => s.direct).length, 1);
-assert.equal(def.schema, 3);
+assert.equal(def.sources.filter((s) => s.builtin).every((s) =>
+  s.direct || s.id === "gh-proxy.org" || s.id.endsWith(".gh-proxy.org")), true);
+assert.equal(def.schema, 4);
 const original = "https://github.com/owner/repo/releases/download/v1/app.zip";
 assert.equal(A.buildAcceleratedUrl(original, def), "https://cdn.gh-proxy.org/" + original);
 assert.equal(A.buildAcceleratedUrl(original, { ...def, selectedId: "cdn.gh-proxy.org" }), "https://cdn.gh-proxy.org/" + original);
@@ -71,7 +73,15 @@ assert.equal(A.normalizeSource({ id: "github.com", direct: true }).direct, true)
 const schemaMigrated = A.normalizeSettings({ sources: [{ prefix: "https://my-proxy.example.com/" }] });
 assert.equal(schemaMigrated.sources.filter((s) => s.direct).length, 1);
 assert.ok(schemaMigrated.sources.some((s) => s.id === "axisnow.gh-proxy.org"));
-assert.equal(schemaMigrated.schema, 3);
+assert.equal(schemaMigrated.schema, 4);
+const schema4 = A.normalizeSettings({
+  schema: 3,
+  sources: [
+    ...def.sources,
+    { id: "proxy.gitwarp.com", prefix: "https://proxy.gitwarp.com/", note: "社区", builtin: true }
+  ]
+});
+assert.equal(schema4.sources.some((s) => s.id === "proxy.gitwarp.com"), false);
 const afterDelete = A.normalizeSettings({ ...schemaMigrated, sources: schemaMigrated.sources.filter((s) => s.id !== "v6.gh-proxy.org") });
 assert.equal(afterDelete.sources.some((s) => s.id === "v6.gh-proxy.org"), false);
 
@@ -147,7 +157,7 @@ const api = {
   setBadge: async () => {},
   writeClipboard: async () => true,
   keepAlive: () => {},
-  getVersion: () => "2.1.0-beta12",
+  getVersion: () => "0.0.1-beta1",
   openUrl: () => {},
   createMenu: () => {}
 };
@@ -162,8 +172,8 @@ const svcCtx = {
   fetch: async (url, opts) => {
     if (url.includes("api.github.com/repos/luxxcas/gh-gkd/releases")) {
       return { ok: true, json: async () => [
-        { tag_name: "v2.1.0-beta13", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v2.1.0-beta13", prerelease: true },
-        { tag_name: "v2.1.0-beta11", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v2.1.0-beta11", prerelease: true }
+        { tag_name: "v0.0.1-beta2", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1-beta2", prerelease: true },
+        { tag_name: "v0.0.1-beta1", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1-beta1", prerelease: true }
       ] };
     }
     requests.push({ url, range: opts.headers.Range });
@@ -208,9 +218,14 @@ assert.ok(secondBatch.every((r) => r.url.includes(store.probePlan.url)));
 assert.equal(secondBatch[0].range, "bytes=" + store.probePlan.offsets[0] + "-" +
   (store.probePlan.offsets[0] + A.PROBE_RANGE_SPAN - 1));
 
-// Update check compares beta tags numerically.
-const upd = await core.handleMessage({ type: "CHECK_UPDATE" });
+// Update check compares beta tags numerically and enforces one auto check per day.
+const upd = await core.handleMessage({ type: "CHECK_UPDATE", auto: true });
 assert.equal(upd.ok, true);
-assert.equal(upd.latest.tag, "v2.1.0-beta13");
+assert.equal(upd.latest.tag, "v0.0.1-beta2");
+const dailyAgain = await core.handleMessage({ type: "CHECK_UPDATE", auto: true });
+assert.equal(dailyAgain.cached, true);
+const manual = await core.handleMessage({ type: "CHECK_UPDATE", auto: false });
+assert.equal(manual.cached, undefined);
+assert.equal(manual.latest.tag, "v0.0.1-beta2");
 
 console.log("core tests passed");

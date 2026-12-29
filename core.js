@@ -1,4 +1,10 @@
-/* Shared background service. Platform differences are injected via api. */
+/*
+ * GGKD shared background service (layer 2 of 3):
+ *   common.js  — pure logic, no browser APIs (settings, URL rules, probe math)
+ *   core.js    — this file: storage, speedtest, updates, source management
+ *   adapters   — background.js (Firefox MV2) / chromium/background.js (MV3)
+ * Browser differences are injected through api so both editions share one logic path.
+ */
 function createGGKDCore(api) {
   "use strict";
 
@@ -57,8 +63,18 @@ function createGGKDCore(api) {
     return pa.beta === pb.beta ? 0 : pa.beta > pb.beta ? 1 : -1;
   }
 
-  async function checkUpdate() {
+  /** Daily gate lives in the background so reopening a popup can never bypass it. */
+  async function checkUpdate(auto) {
     const current = api.getVersion();
+    const state = await getState();
+    if (auto && state.lastUpdateCheckAt && Date.now() - state.lastUpdateCheckAt < 86400000) {
+      return {
+        ok: true, cached: true, current,
+        latest: (state.updateCheck && state.updateCheck.latest) || null
+      };
+    }
+    // Claim the daily slot before network I/O: concurrent popups cannot double-check.
+    await api.storage.set({ lastUpdateCheckAt: Date.now() });
     try {
       const response = await fetch("https://api.github.com/repos/luxxcas/gh-gkd/releases?per_page=20", {
         headers: { Accept: "application/vnd.github+json", "User-Agent": "GGKD" },
@@ -112,7 +128,9 @@ function createGGKDCore(api) {
     const stored = await api.storage.get({
       settings: defaultSettings(),
       speedtest: null,
-      history: []
+      history: [],
+      updateCheck: null,
+      lastUpdateCheckAt: 0
     });
     return {
       ...stored,
@@ -236,8 +254,7 @@ function createGGKDCore(api) {
       speedBps: summary.median,
       bytes: rounds.reduce((sum, r) => sum + r.bytes, 0),
       rounds: rounds.length,
-      spread: Number(summary.spread.toFixed(2)),
-      approximate: rounds.length === 1
+      spread: Number(summary.spread.toFixed(2))
     };
   }
 
@@ -246,9 +263,7 @@ function createGGKDCore(api) {
     if (!result || result.status !== "ok") {
       return { status: "error", error: (result && result.error) || "连接失败" };
     }
-    const out = { status: "ok", speedBps: result.speedBps };
-    if (result.approximate) out.approximate = true;
-    return out;
+    return { status: "ok", speedBps: result.speedBps };
   }
 
   /**
@@ -419,7 +434,7 @@ function createGGKDCore(api) {
       case "RUN_SINGLE_SPEEDTEST":
         return runSingleSpeedTest(message.id);
       case "CHECK_UPDATE":
-        return checkUpdate();
+        return checkUpdate(!!message.auto);
       case "OPEN_URL":
         if (message.url && /^https:\/\//i.test(message.url)) api.openUrl(message.url);
         return { ok: true };

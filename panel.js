@@ -60,12 +60,11 @@
     if (checkingUpdate) return;
     checkingUpdate = true;
     const btn = $("update-check-btn");
-    btn.disabled = true;
-    btn.textContent = "检查中…";
-    const res = await send({ type: "CHECK_UPDATE" });
-    btn.disabled = false;
-    btn.textContent = "检查更新";
+    if (!auto) { btn.disabled = true; btn.textContent = "检查中…"; }
+    const res = await send({ type: "CHECK_UPDATE", auto });
+    if (!auto) { btn.disabled = false; btn.textContent = "检查更新"; }
     checkingUpdate = false;
+    if (res && res.cached) return; // daily gate already satisfied: stay silent
     if (!res || !res.ok) {
       setStatus(auto ? "自动检查更新失败，可稍后手动重试" : "检查更新失败，请稍后重试", true);
       return;
@@ -207,7 +206,7 @@
         inline.append(label, spin);
         metric.appendChild(inline);
       } else if (result && result.status === "ok") {
-        speed.textContent = (result.approximate ? "≈ " : "") + formatSpeed(result.speedBps);
+        speed.textContent = formatSpeed(result.speedBps);
         metric.append(speed);
       } else if (result) {
         speed.className = "error";
@@ -523,15 +522,9 @@
     });
   }
 
-  async function maybeDailyUpdateCheck() {
-    const check = state.updateCheck;
-    const current = $("version").textContent.replace(/^v/, "");
-    const stale = !check || Date.now() - check.at >= 86400000 || check.checkedVersion !== current;
-    if (!stale && check.latest) {
-      showUpdateBanner(check.latest);
-      return;
-    }
-    if (stale) await checkForUpdate(true);
+  function maybeDailyUpdateCheck() {
+    // Background enforces the 24-hour gate atomically; auto checks stay silent on success.
+    return checkForUpdate(true);
   }
 
   bindEvents();

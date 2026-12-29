@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "GGKD",
-  "version": "2.1.0.13",
+  "version": "0.0.1",
   "description": "点击 GitHub 下载链接自动换用加速源，支持测速优选与复制链接。",
   "browser_specific_settings": {
     "gecko": {

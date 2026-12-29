@@ -47,17 +47,17 @@
         :host { all: initial; }
         .box { position: fixed; right: 18px; bottom: 18px; z-index: 2147483647;
           max-width: 320px; padding: 10px 12px; border-radius: 9px;
-          background: #181717; color: #f0f6fc; display: flex; gap: 10px; align-items: flex-start;
-          box-shadow: 0 8px 24px rgba(0,0,0,.3);
+          background: #f0f7ff; color: #0969da; border: 1px solid #b6d7ff;
+          display: flex; gap: 10px; align-items: flex-start;
+          box-shadow: 0 8px 24px rgba(31,35,40,.18);
           font: 12px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
         .title { font-weight: 600; }
-        .detail { color: #b6c2cf; font-size: 11px; }
-        .close { background: none; border: 0; color: #8b949e; cursor: pointer; font-size: 15px; padding: 0; }
+        .detail { color: #0969da; font-size: 11px; }
+        .close { background: none; border: 0; color: #0969da; cursor: pointer; font-size: 15px; padding: 0; }
         .retry { margin-top: 5px; background: #2f81f7; border: 0; color: #fff;
           border-radius: 5px; padding: 3px 8px; cursor: pointer; font-size: 11px; }
-        :host([data-theme="dark"]) .box { background: #161b22; color: #e6edf3; border: 1px solid #30363d; }
-        :host([data-theme="dark"]) .detail { color: #8b949e; }
-        :host([data-theme="dark"]) .close { color: #8b949e; }
+        :host([data-theme="dark"]) .box { background: #13233a; color: #79c0ff; border: 1px solid #1f6feb; }
+        :host([data-theme="dark"]) .detail, :host([data-theme="dark"]) .close { color: #79c0ff; }
       `;
       shadow.appendChild(style);
       const box = document.createElement("div");

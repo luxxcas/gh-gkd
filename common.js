@@ -1,4 +1,8 @@
-/* Pure logic shared by background, content and UI scripts. */
+/*
+ * Pure logic layer shared by background, content and UI scripts (no browser APIs).
+ * Owns source trust policy, settings migration, GitHub link detection/conversion,
+ * probe parameters and formatting. Safe to unit-test in a plain JS VM.
+ */
 var GHAccel = (() => {
   "use strict";
 
@@ -10,25 +14,24 @@ var GHAccel = (() => {
     direct: true
   };
 
-  // 9 curated accelerators (7 GH-Proxy official nodes + 2 documented core community
-  // proxies) + 1 GitHub direct baseline. Ordered by 2026-12-29 two-round median.
+  // Built-ins are exclusively GH-Proxy official nodes (same public open-source
+  // service, transparent ownership) + GitHub direct baseline. No third-party
+  // community proxies are bundled, so users never suspect hidden promotion.
   const BUILTIN_SOURCES = [
-    { id: "cdn.gh-proxy.org", prefix: "https://cdn.gh-proxy.org/", note: "GH-Proxy · Fastly CDN", builtin: true },
-    { id: "v4.gh-proxy.org", prefix: "https://v4.gh-proxy.org/", note: "GH-Proxy · Cloudflare v4", builtin: true },
-    { id: "hk.gh-proxy.org", prefix: "https://hk.gh-proxy.org/", note: "GH-Proxy · 香港优化", builtin: true },
-    { id: "axisnow.gh-proxy.org", prefix: "https://axisnow.gh-proxy.org/", note: "GH-Proxy · AxisNow", builtin: true },
-    { id: "edgeone.gh-proxy.org", prefix: "https://edgeone.gh-proxy.org/", note: "GH-Proxy · 腾讯云 EdgeOne", builtin: true },
-    { id: "gh-proxy.org", prefix: "https://gh-proxy.org/", note: "GH-Proxy · 主节点", builtin: true },
-    { id: "proxy.gitwarp.com", prefix: "https://proxy.gitwarp.com/", note: "GitWarp 社区代理", builtin: true },
-    { id: "v6.gh-proxy.org", prefix: "https://v6.gh-proxy.org/", note: "GH-Proxy · v6 节点", builtin: true },
-    { id: "api.gitproxy.dev", prefix: "https://api.gitproxy.dev/", note: "GitProxy 社区代理", builtin: true },
+    { id: "cdn.gh-proxy.org", prefix: "https://cdn.gh-proxy.org/", note: "GH-Proxy 官方 · Fastly CDN", builtin: true },
+    { id: "v4.gh-proxy.org", prefix: "https://v4.gh-proxy.org/", note: "GH-Proxy 官方 · Cloudflare v4", builtin: true },
+    { id: "hk.gh-proxy.org", prefix: "https://hk.gh-proxy.org/", note: "GH-Proxy 官方 · 香港优化", builtin: true },
+    { id: "axisnow.gh-proxy.org", prefix: "https://axisnow.gh-proxy.org/", note: "GH-Proxy 官方 · AxisNow", builtin: true },
+    { id: "edgeone.gh-proxy.org", prefix: "https://edgeone.gh-proxy.org/", note: "GH-Proxy 官方 · EdgeOne", builtin: true },
+    { id: "gh-proxy.org", prefix: "https://gh-proxy.org/", note: "GH-Proxy 官方 · 主节点", builtin: true },
+    { id: "v6.gh-proxy.org", prefix: "https://v6.gh-proxy.org/", note: "GH-Proxy 官方 · v6 节点", builtin: true },
     { ...DIRECT_SOURCE }
   ];
 
   // Sources introduced in schema 2 -> 3; appended once without reviving deleted builtins.
-  const ADDED_IN_SCHEMA_3 = [
-    "axisnow.gh-proxy.org", "v6.gh-proxy.org", "proxy.gitwarp.com", "api.gitproxy.dev"
-  ];
+  const ADDED_IN_SCHEMA_3 = ["axisnow.gh-proxy.org", "v6.gh-proxy.org"];
+  // schema 3 -> 4 removes previously bundled community proxies from built-ins.
+  const REMOVED_IN_SCHEMA_4 = ["proxy.gitwarp.com", "api.gitproxy.dev"];
 
   const ACTIONS = ["open-copy", "open", "copy"];
 
@@ -100,7 +103,7 @@ var GHAccel = (() => {
       sources: BUILTIN_SOURCES.map((s) => ({ ...s })),
       sortMode: "manual",
       theme: "light",
-      schema: 3
+      schema: 4
     };
   }
 
@@ -216,6 +219,9 @@ var GHAccel = (() => {
           }
         }
       }
+      if (!raw.schema || raw.schema < 4) {
+        sources = sources.filter((s) => !REMOVED_IN_SCHEMA_4.includes(s.id));
+      }
     }
 
     let selectedId = typeof raw.selectedId === "string" ? raw.selectedId : "";
@@ -241,7 +247,7 @@ var GHAccel = (() => {
       sources,
       sortMode: raw.sortMode === "speed" ? "speed" : "manual",
       theme: raw.theme === "dark" ? "dark" : "light",
-      schema: 3
+      schema: 4
     };
   }
 

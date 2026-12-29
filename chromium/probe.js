@@ -23,7 +23,6 @@ var GGKDProbe = (() => {
     "https://github.com/VSCodium/vscodium/releases/download/" +
       "1.143.17232/codium-1.143.17232-el8.x86_64.rpm"
   ];
-  const PROBE_URL = PROBE_URLS[0];
 
   const PROBE_TTFB_TIMEOUT_MS = 5000;
   const PROBE_RETRY_TTFB_MS = 3000;
@@ -83,6 +82,8 @@ var GGKDProbe = (() => {
       steadyBytes: (r && r.steadyBytes) || 0,
       steadyMs: (r && r.steadyMs) || 0,
       totalMs: (r && r.totalMs) || 0,
+      warmupMs: r && r.warmupMs,
+      binsKBs: r && r.binsKBs,
       rounds: []
     };
   }
@@ -96,6 +97,7 @@ var GGKDProbe = (() => {
         totalMs: Math.round(r.totalMs || 0),
         rounds: r.rounds
       };
+      if (r.binsKBs && r.binsKBs.length) entry.binsKBs = r.binsKBs;
       if (r.status !== "ok") entry.error = r.error;
       return entry;
     }
@@ -176,8 +178,10 @@ var GGKDProbe = (() => {
         const reader = response.body.getReader();
         let firstAt = null;
         let lastAt = null;
+        let lastArmAt = 0;
         let readError = null;
         const bins = [];
+        const minSteadyBins = Math.round(PROBE_SAMPLE_MIN_MS / PROBE_BIN_MS);
         try {
           while (true) {
             const { done, value } = await reader.read();
@@ -185,14 +189,20 @@ var GGKDProbe = (() => {
             if (done) break;
             const bytes = value ? value.byteLength : 0;
             if (firstAt === null) firstAt = now;
-            armStallTimeout();
+            // Re-arm the stall watchdog at most once per half-bin instead of on
+            // every chunk: a fast 10 MB/s stream delivers ~160 chunks/s, and
+            // 125 ms granularity is still far tighter than the 2 s stall limit.
+            if (now - lastArmAt >= PROBE_BIN_MS / 2) {
+              armStallTimeout();
+              lastArmAt = now;
+            }
             const idx = Math.floor((now - firstAt) / PROBE_BIN_MS);
             while (bins.length <= idx) bins.push(0);
             bins[idx] += bytes;
             lastAt = now;
             const steadyBinsComplete = Math.max(0, bins.length - minWarmBins - 1);
             const steadySoFar = meanOf(bins.slice(minWarmBins)) * bins.slice(minWarmBins).length;
-            if ((steadyBinsComplete >= 6 && steadySoFar >= PROBE_SAMPLE_TARGET_BYTES) ||
+            if ((steadyBinsComplete >= minSteadyBins && steadySoFar >= PROBE_SAMPLE_TARGET_BYTES) ||
                 now - firstAt >= PROBE_RAMP_MAX_MS + PROBE_SAMPLE_MAX_MS) {
               try { await reader.cancel(); } catch (_) {}
               break;
@@ -302,7 +312,9 @@ var GGKDProbe = (() => {
      * close top contenders get one final tie-break.
      *
      * Callbacks (both optional, may be async):
-     *   onProgress({ source, index, total, phase })
+     *   onProgress({ source, index, total, phase, results })
+     *     `results` is the provisional snapshot of all sources measured so far,
+     *     so the UI can display live numbers instead of blank "waiting" rows.
      *   onResult(source, summary)
      * Returns { results, log, aborted } with plain serializable data only.
      */
@@ -321,8 +333,18 @@ var GGKDProbe = (() => {
         { sources, roundIndex: 0 },
         { sources: sources.slice().reverse(), roundIndex: 1 }
       ];
+      const provisional = () => {
+        const snapshot = {};
+        for (const s of sources) {
+          const ok = (roundBySource[s.id] || []).filter((x) => x.status === "ok");
+          const err = errorBySource[s.id];
+          if (ok.length) snapshot[s.id] = compactResult(summarizeRounds(ok, err));
+          else if (err) snapshot[s.id] = { status: "error", error: err.error };
+        }
+        return snapshot;
+      };
       const report = (source, index, total, phase) =>
-        onProgress ? onProgress({ source, index, total, phase }) : undefined;
+        onProgress ? onProgress({ source, index, total, phase, results: provisional() }) : undefined;
       await report(null, 0, sources.length, "start");
 
       outer: for (const pass of passes) {
@@ -359,7 +381,7 @@ var GGKDProbe = (() => {
         });
         for (let i = 0; i < unstable.length; i++) {
           const source = unstable[i];
-          await report(source, i + 1, unstable.length, "tiebreak");
+          await report(source, i + 1, unstable.length, "spread");
           const r = await measureRound(source, plan, 2);
           if (r.status === "ok") roundBySource[source.id].push(r);
           else errorBySource[source.id] = r;
@@ -391,7 +413,7 @@ var GGKDProbe = (() => {
   }
 
   return {
-    PROBE_URL, PROBE_URLS, randomProbeOffset, newProbePlan, probeRange,
+    PROBE_URLS, newProbePlan, probeRange,
     PROBE_TTFB_TIMEOUT_MS, PROBE_RETRY_TTFB_MS, PROBE_STALL_TIMEOUT_MS,
     PROBE_BIN_MS, PROBE_WARMUP_MS, PROBE_RAMP_MAX_MS, PROBE_RAMP_CLIMB_RATIO,
     PROBE_SAMPLE_MIN_MS, PROBE_SAMPLE_TARGET_BYTES, PROBE_SAMPLE_MAX_MS,

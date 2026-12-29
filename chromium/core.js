@@ -163,6 +163,16 @@ function createGGKDCore(api) {
     };
   }
 
+  /** Keep only fields the UI needs; drop transient sample/round diagnostics. */
+  function compactResult(result) {
+    if (!result || result.status !== "ok") {
+      return { status: "error", error: (result && result.error) || "连接失败" };
+    }
+    const out = { status: "ok", speedBps: result.speedBps };
+    if (result.approximate) out.approximate = true;
+    return out;
+  }
+
   /**
    * Progress is persisted to storage after each source, so reopening the popup
    * mid-test restores finished results and the active spinner without any messages.
@@ -189,9 +199,10 @@ function createGGKDCore(api) {
           speedtest: { results: { ...results }, running: true, currentId: source.id, index: i + 1, total: sources.length }
         });
         await setBadge((i + 1) + "/" + sources.length);
-        results[source.id] = await measureSource(source, budgetMs);
+        results[source.id] = compactResult(await measureSource(source, budgetMs));
       }
-      const speedtest = { results, measuredAt: new Date().toISOString(), running: false };
+      // Final record holds only results + timestamp; all transient progress fields are dropped.
+      const speedtest = { results, measuredAt: new Date().toISOString() };
       await api.storage.set({ speedtest });
       const bestId = pickBestSource(sources, speedtest);
       // Re-read settings in case the user added/removed sources during the test.
@@ -204,7 +215,7 @@ function createGGKDCore(api) {
       return { speedtest, settings };
     } catch (err) {
       testing = false;
-      await api.storage.set({ speedtest: { results, measuredAt: new Date().toISOString(), running: false } });
+      await api.storage.set({ speedtest: { results, measuredAt: new Date().toISOString() } });
       await setBadge("");
       throw err;
     } finally {

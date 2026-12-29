@@ -57,7 +57,7 @@
     $("action").disabled = !settings.enabled;
     $("sort-mode").disabled = !settings.enabled;
     $("add-toggle").disabled = !settings.enabled;
-    $("speedtest-btn").disabled = !settings.enabled || state.testing;
+    $("speedtest-btn").disabled = state.testing;
     $("speedtest-btn").textContent = state.testing ? "测速中…" : "测速优选";
     $("summary").textContent = !settings.enabled ? "已暂停" : "当前源：" + settings.selectedId;
     $("measured-at").textContent = state.testing

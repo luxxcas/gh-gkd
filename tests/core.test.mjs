@@ -147,9 +147,11 @@ assert.equal(partialWrites.length, A.defaultSettings().sources.length);
 assert.ok(partialWrites[0].speedtest.currentId);
 assert.equal(partialWrites[partialWrites.length - 1].speedtest.total, A.defaultSettings().sources.length);
 const finalState = await core.handleMessage({ type: "GET_STATE" });
-assert.equal(finalState.speedtest.running, false);
+assert.deepEqual(Object.keys(finalState.speedtest).sort(), ["measuredAt", "results"]);
 assert.equal(Object.keys(finalState.speedtest.results).length, A.defaultSettings().sources.length);
-assert.equal(Object.values(finalState.speedtest.results)[0].status, "ok");
+const firstResult = Object.values(finalState.speedtest.results)[0];
+assert.equal(firstResult.status, "ok");
+assert.deepEqual(Object.keys(firstResult).sort(), ["speedBps", "status"]);
 assert.equal((await core.handleMessage({ type: "ADD_SOURCE", input: "github.com" })).ok, false);
 
 console.log("core tests passed");

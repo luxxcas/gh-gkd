@@ -14,9 +14,9 @@ var GHAccel = (() => {
     direct: true
   };
 
-  // Built-ins are exclusively GH-Proxy official nodes (same public open-source
-  // service, transparent ownership) + GitHub direct baseline. No third-party
-  // community proxies are bundled, so users never suspect hidden promotion.
+  // 9 curated free public accelerators + GitHub direct baseline:
+  //   7 GH-Proxy official nodes (transparent official service) + 2 well-known
+  //   free public-welfare proxies clearly labeled as such, never as official.
   const BUILTIN_SOURCES = [
     { id: "cdn.gh-proxy.org", prefix: "https://cdn.gh-proxy.org/", note: "GH-Proxy 官方 · Fastly CDN", builtin: true },
     { id: "v4.gh-proxy.org", prefix: "https://v4.gh-proxy.org/", note: "GH-Proxy 官方 · Cloudflare v4", builtin: true },
@@ -25,6 +25,8 @@ var GHAccel = (() => {
     { id: "edgeone.gh-proxy.org", prefix: "https://edgeone.gh-proxy.org/", note: "GH-Proxy 官方 · EdgeOne", builtin: true },
     { id: "gh-proxy.org", prefix: "https://gh-proxy.org/", note: "GH-Proxy 官方 · 主节点", builtin: true },
     { id: "v6.gh-proxy.org", prefix: "https://v6.gh-proxy.org/", note: "GH-Proxy 官方 · v6 节点", builtin: true },
+    { id: "ghproxy.net", prefix: "https://ghproxy.net/", note: "老牌公益代理（非官方）", builtin: true },
+    { id: "gh.mili.one", prefix: "https://gh.mili.one/", note: "社区公益代理（非官方）", builtin: true },
     { ...DIRECT_SOURCE }
   ];
 
@@ -32,6 +34,8 @@ var GHAccel = (() => {
   const ADDED_IN_SCHEMA_3 = ["axisnow.gh-proxy.org", "v6.gh-proxy.org"];
   // schema 3 -> 4 removes previously bundled community proxies from built-ins.
   const REMOVED_IN_SCHEMA_4 = ["proxy.gitwarp.com", "api.gitproxy.dev"];
+  // schema 4 -> 5 adds two clearly labeled free public-welfare proxies.
+  const ADDED_IN_SCHEMA_5 = ["ghproxy.net", "gh.mili.one"];
 
   const ACTIONS = ["open-copy", "open", "copy"];
 
@@ -101,9 +105,9 @@ var GHAccel = (() => {
       action: "open-copy",
       selectedId: BUILTIN_SOURCES[0].id,
       sources: BUILTIN_SOURCES.map((s) => ({ ...s })),
-      sortMode: "manual",
+      sortMode: "speed",
       theme: "light",
-      schema: 4
+      schema: 5
     };
   }
 
@@ -222,6 +226,15 @@ var GHAccel = (() => {
       if (!raw.schema || raw.schema < 4) {
         sources = sources.filter((s) => !REMOVED_IN_SCHEMA_4.includes(s.id));
       }
+      if (!raw.schema || raw.schema < 5) {
+        const existing = new Set(sources.map((s) => s.id));
+        for (const id of ADDED_IN_SCHEMA_5) {
+          if (!existing.has(id)) {
+            const builtin = BUILTIN_SOURCES.find((s) => s.id === id);
+            if (builtin) sources.push({ ...builtin });
+          }
+        }
+      }
     }
 
     let selectedId = typeof raw.selectedId === "string" ? raw.selectedId : "";
@@ -245,9 +258,9 @@ var GHAccel = (() => {
       action,
       selectedId,
       sources,
-      sortMode: raw.sortMode === "speed" ? "speed" : "manual",
+      sortMode: raw.sortMode === "manual" ? "manual" : "speed",
       theme: raw.theme === "dark" ? "dark" : "light",
-      schema: 4
+      schema: 5
     };
   }
 

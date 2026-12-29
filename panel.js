@@ -150,8 +150,10 @@
   function renderSources() {
     const { settings, speedtest } = state;
     const results = (speedtest && speedtest.results) || {};
-    // Keep rows stable while a test is in flight; re-sort only after completion.
-    const ordered = state.testing
+    // During a global test freeze order so rows don't jump as results stream in.
+    // During a single-source test keep the current speed ranking unchanged; only
+    // after its result arrives does the row rise or fall.
+    const ordered = state.testing && !state.testingSingle
       ? settings.sources.slice()
       : sortSources(settings.sources, speedtest, settings.sortMode);
     const fragment = document.createDocumentFragment();
@@ -370,18 +372,9 @@
         return;
       }
       if (e.target.closest(".test-btn")) {
-        const id = row.dataset.id;
-        const res = await send({ type: "RUN_SINGLE_SPEEDTEST", id });
+        // Spinner shows progress; no toast for speedtest results (success or failure).
+        await send({ type: "RUN_SINGLE_SPEEDTEST", id: row.dataset.id });
         await load();
-        if (res && res.cached) {
-          setStatus("刚测过 " + id + "，沿用上次结果");
-        } else if (res && res.result) {
-          setStatus(res.result.status === "ok"
-            ? "已测 " + id + "：" + formatSpeed(res.result.speedBps)
-            : "测速失败：" + (res.result.error || "连接失败"), !(res.result.status === "ok"));
-        } else if (!res || !res.ok) {
-          setStatus((res && res.error) || "测速失败，请重试", true);
-        }
         return;
       }
       if (state.settings.enabled) {
@@ -491,19 +484,9 @@
       state.testingDone = new Set();
       renderSummary();
       renderSources();
-      const res = await send({ type: "RUN_SPEEDTEST" });
-      if (res && res.speedtest && !res.running) {
-        const winner = res.settings && res.settings.selectedId;
-        const record = winner && res.speedtest.results[winner];
-        const metric = record && record.status === "ok" ? formatSpeed(record.speedBps) : null;
-        await load();
-        setStatus(
-          metric ? "已优选 " + winner + "（" + metric + "）" : "全部超时 · 可检查代理分流或稍后重试",
-          !metric
-        );
-      } else {
-        await load();
-      }
+      // No toast on completion: spinner + toolbar progress already convey status.
+      await send({ type: "RUN_SPEEDTEST" });
+      await load();
     }
     $("speedtest-btn").addEventListener("click", runTest);
     $("restore-btn").addEventListener("click", async () => {

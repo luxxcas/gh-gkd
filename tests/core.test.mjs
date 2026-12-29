@@ -57,11 +57,15 @@ assert.equal(A.validateSourceInput("https://my-proxy.example.com:8443/").ok, tru
 const def = A.defaultSettings();
 assert.equal(def.action, "open-copy");
 assert.equal(def.selectedId, "cdn.gh-proxy.org");
-assert.equal(def.sources.length, 8);
+assert.equal(def.sources.length, 10);
+assert.equal(def.sortMode, "speed");
 assert.equal(def.sources.filter((s) => s.direct).length, 1);
-assert.equal(def.sources.filter((s) => s.builtin).every((s) =>
-  s.direct || s.id === "gh-proxy.org" || s.id.endsWith(".gh-proxy.org")), true);
-assert.equal(def.schema, 4);
+assert.equal(def.sources.filter((s) => s.builtin && !s.direct).length, 9);
+assert.ok(def.sources.some((s) => s.id === "ghproxy.net"));
+assert.ok(def.sources.some((s) => s.id === "gh.mili.one"));
+assert.equal(def.schema, 5);
+const oldDefaultSort = A.normalizeSettings({ sortMode: "manual" });
+assert.equal(oldDefaultSort.sortMode, "manual");
 const original = "https://github.com/owner/repo/releases/download/v1/app.zip";
 assert.equal(A.buildAcceleratedUrl(original, def), "https://cdn.gh-proxy.org/" + original);
 assert.equal(A.buildAcceleratedUrl(original, { ...def, selectedId: "cdn.gh-proxy.org" }), "https://cdn.gh-proxy.org/" + original);
@@ -73,7 +77,9 @@ assert.equal(A.normalizeSource({ id: "github.com", direct: true }).direct, true)
 const schemaMigrated = A.normalizeSettings({ sources: [{ prefix: "https://my-proxy.example.com/" }] });
 assert.equal(schemaMigrated.sources.filter((s) => s.direct).length, 1);
 assert.ok(schemaMigrated.sources.some((s) => s.id === "axisnow.gh-proxy.org"));
-assert.equal(schemaMigrated.schema, 4);
+assert.equal(schemaMigrated.schema, 5);
+assert.ok(schemaMigrated.sources.some((s) => s.id === "ghproxy.net"));
+assert.ok(schemaMigrated.sources.some((s) => s.id === "gh.mili.one"));
 const schema4 = A.normalizeSettings({
   schema: 3,
   sources: [

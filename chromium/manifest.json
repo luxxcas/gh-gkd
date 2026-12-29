@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "GGKD",
   "minimum_chrome_version": "120.0",
-  "version": "0.0.1",
+  "version": "0.0.1.2",
   "description": "点击 GitHub 下载链接自动换用加速源，支持测速优选与复制链接。",
   "icons": {
     "48": "icons/icon-48.png",

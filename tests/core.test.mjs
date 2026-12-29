@@ -46,6 +46,12 @@ assert.equal(A.validateSourceInput("https://my-proxy.example.com/path").error.in
 assert.equal(A.validateSourceInput("https://gh-proxy.org/https://github.com/a/b").error.includes("完整下载链接"), true);
 assert.equal(A.validateSourceInput("github.com").error.includes("GitHub 官方域名"), true);
 assert.equal(A.validateSourceInput("bad host").error.includes("空格"), true);
+assert.equal(A.validateSourceInput("asdf").ok, false);
+assert.equal(A.validateSourceInput("12345").ok, false);
+assert.equal(A.validateSourceInput("foo..bar.com").ok, false);
+assert.equal(A.validateSourceInput("-bad.com").ok, false);
+assert.equal(A.validateSourceInput("999.999.999.999").ok, false);
+assert.equal(A.validateSourceInput("https://my-proxy.example.com:8443/").ok, true);
 
 // Default settings & URL conversion
 const def = A.defaultSettings();
@@ -101,6 +107,11 @@ const [s1, e1] = r1.slice(6).split("-").map(Number);
 assert.equal(e1 - s1 + 1, A.PROBE_RANGE_SPAN);
 assert.ok(s1 >= 1024 * 1024);
 assert.equal(A.probeRange(A.PROBE_RANGE_SPAN, 0), "bytes=0-" + (A.PROBE_RANGE_SPAN - 1));
+assert.equal(A.PROBE_URLS.length, 4);
+const plan = A.newProbePlan();
+assert.ok(A.PROBE_URLS.includes(plan.url));
+assert.equal(plan.offsets.length, A.PROBE_ROUNDS_MAX);
+assert.ok(plan.offsets.every((o) => o >= 1024 * 1024 && o <= 33 * 1024 * 1024));
 
 // Sorting and auto-pick (speed desc)
 const sources = [
@@ -143,9 +154,13 @@ const fakeReader = () => ({
   cancel: async () => {},
   releaseLock: () => {}
 });
+const requests = [];
 const svcCtx = {
   GHAccel: A, performance, setTimeout, clearTimeout, AbortController, Uint8Array,
-  fetch: async () => ({ status: 206, ok: true, body: { getReader: fakeReader } })
+  fetch: async (url, opts) => {
+    requests.push({ url, range: opts.headers.Range });
+    return { status: 206, ok: true, body: { getReader: fakeReader } };
+  }
 };
 vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), svcCtx);
 const core = svcCtx.createGGKDCore(api);
@@ -176,5 +191,13 @@ assert.equal(Object.keys(single.speedtest.results).length, A.defaultSettings().s
 const repeat = await core.handleMessage({ type: "RUN_SINGLE_SPEEDTEST", id: "hk.gh-proxy.org" });
 assert.equal(repeat.cached, true);
 assert.equal((await core.handleMessage({ type: "RUN_SINGLE_SPEEDTEST", id: "not-exist" })).ok, false);
+// Consecutive manual single-source tests share the same benchmark file and offsets.
+const before = requests.length;
+await core.handleMessage({ type: "RUN_SINGLE_SPEEDTEST", id: "my-proxy.example.com" });
+const secondBatch = requests.slice(before);
+assert.ok(secondBatch.length > 0);
+assert.ok(secondBatch.every((r) => r.url.includes(store.probePlan.url)));
+assert.equal(secondBatch[0].range, "bytes=" + store.probePlan.offsets[0] + "-" +
+  (store.probePlan.offsets[0] + A.PROBE_RANGE_SPAN - 1));
 
 console.log("core tests passed");

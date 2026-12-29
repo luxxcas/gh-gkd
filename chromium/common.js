@@ -32,10 +32,20 @@ var GHAccel = (() => {
 
   const ACTIONS = ["open-copy", "open", "copy"];
 
-  // 64 MB official Release asset, matching tools/github_mirror_speedtest.py.
-  const PROBE_URL =
+  // Pool of stable public GitHub Release assets (64 / 95 / 76 / 216 MB).
+  // One is chosen at random per test run and shared by every source, so no single
+  // URL gets permanently cached by proxies and cross-source comparison stays fair.
+  const PROBE_URLS = [
     "https://github.com/git-for-windows/git/releases/download/" +
-    "v2.50.0.windows.1/PortableGit-2.50.0-64-bit.7z.exe";
+      "v2.50.0.windows.1/PortableGit-2.50.0-64-bit.7z.exe",
+    "https://github.com/KaringX/clashmi/releases/download/" +
+      "v1.0.35.3002/clashmi_1.0.35.3002_macos_universal.dmg",
+    "https://github.com/m2team/NanaZip/releases/download/" +
+      "7.0.1935.0/NanaZip_7.0.1935.0_DebugSymbols.zip",
+    "https://github.com/VSCodium/vscodium/releases/download/" +
+      "1.143.17232/codium-1.143.17232-el8.x86_64.rpm"
+  ];
+  const PROBE_URL = PROBE_URLS[0];
   // Adaptive multi-round steady-state sampling: each source runs up to 3 short
   // 1.2 s windows on fresh random Range offsets, stopping early once consecutive
   // readings converge (max/min <= 1.6). Median of rounds resists bursts/stalls,
@@ -53,13 +63,21 @@ var GHAccel = (() => {
   const PROBE_TOTAL_BUDGET_MS = 35000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
-  // First round starts at byte 0 (like a real browser download); later rounds use
-  // random offsets in a wide spread to expose cached-slice bias or link stalls.
+  // Cold random offset for every round, shared across all sources in one test run.
+  function randomProbeOffset() {
+    return 1024 * 1024 + Math.floor(Math.random() * 32 * 1024 * 1024);
+  }
+
   function probeRange(bytes, offset) {
-    const start = typeof offset === "number"
-      ? offset
-      : 1024 * 1024 + Math.floor(Math.random() * 32 * 1024 * 1024);
+    const start = typeof offset === "number" ? offset : randomProbeOffset();
     return "bytes=" + start + "-" + (start + bytes - 1);
+  }
+
+  function newProbePlan() {
+    return {
+      url: PROBE_URLS[Math.floor(Math.random() * PROBE_URLS.length)],
+      offsets: Array.from({ length: PROBE_ROUNDS_MAX }, randomProbeOffset)
+    };
   }
 
   const GITHUB_DOWNLOAD_HOSTS = new Set([
@@ -85,6 +103,23 @@ var GHAccel = (() => {
     };
   }
 
+  function isValidHost(host) {
+    if (host === "localhost") return true;
+    const parts = host.split(":");
+    if (parts.length > 2) return false;
+    const name = parts[0];
+    if (parts.length === 2) {
+      const port = Number(parts[1]);
+      if (!/^\d{1,5}$/.test(parts[1]) || port < 1 || port > 65535) return false;
+    }
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) {
+      return name.split(".").every((n) => Number(n) <= 255);
+    }
+    const labels = name.split(".");
+    if (labels.length < 2 || !/^[a-z]{2,63}$/.test(labels[labels.length - 1])) return false;
+    return labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
+  }
+
   function normalizeSource(raw, noteOverride) {
     if (!raw) return null;
     if (typeof raw === "object" && raw.direct === true && raw.id === DIRECT_SOURCE.id) {
@@ -103,7 +138,7 @@ var GHAccel = (() => {
       return null;
     }
     const host = url.host.toLowerCase();
-    if (!/^[a-z0-9.-]+(?::\d{1,5})?$/.test(host) || host.includes("..")) return null;
+    if (!isValidHost(host)) return null;
     if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com")) {
       return null;
     }
@@ -125,8 +160,13 @@ var GHAccel = (() => {
     if (!raw) return { ok: false, error: "请输入加速源域名" };
     if (/\s/.test(raw)) return { ok: false, error: "域名不能包含空格" };
     if (/^http:\/\//i.test(raw)) return { ok: false, error: "只支持 https://，请把 http:// 改为 https://" };
-    if (/https?:\/\//i.test(raw.replace(/^https:\/\//i, ""))) {
+    const bare = raw.replace(/^https:\/\//i, "");
+    if (/https?:\/\//i.test(bare)) {
       return { ok: false, error: "请只填加速域名，不要粘贴完整下载链接" };
+    }
+    // URL parser treats pure numbers like "12345" as IPv4 shorthand; reject them.
+    if (/^\d+$/.test(bare)) {
+      return { ok: false, error: "域名格式不对，需含有效后缀，示例：my-proxy.example.com" };
     }
     const candidate = /^https:\/\//i.test(raw) ? raw : "https://" + raw;
     let url;
@@ -138,8 +178,8 @@ var GHAccel = (() => {
       return { ok: false, error: "只填域名即可，不要带路径或参数" };
     }
     const host = url.host.toLowerCase();
-    if (!/^[a-z0-9.-]+(?::\d{1,5})?$/.test(host) || host.includes("..")) {
-      return { ok: false, error: "域名格式不对，示例：my-proxy.example.com" };
+    if (!isValidHost(host)) {
+      return { ok: false, error: "域名格式不对，需含有效后缀，示例：my-proxy.example.com" };
     }
     if (host === "github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com")) {
       return { ok: false, error: "不能添加 GitHub 官方域名，可直接选内置的「GitHub 官方直链」" };
@@ -307,6 +347,9 @@ var GHAccel = (() => {
     DIRECT_SOURCE,
     ACTIONS,
     PROBE_URL,
+    PROBE_URLS,
+    randomProbeOffset,
+    newProbePlan,
     PROBE_WARMUP_MS,
     PROBE_WINDOW_MS,
     PROBE_MAX_BYTES,

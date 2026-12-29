@@ -35,11 +35,6 @@
       testingDone: new Set(Object.keys((st && st.results) || {}))
     };
     render();
-    if (running && st.index) {
-      setStatus("测速中 " + st.index + "/" + st.total + " · " + st.currentId);
-    } else if (running && st.single) {
-      setStatus("正在单独测速 " + st.currentId + "…");
-    }
   }
 
   async function update(patch) {
@@ -48,9 +43,18 @@
     render();
   }
 
+  let toastEl = null;
+  let toastTimer = null;
   function setStatus(text, isError) {
-    $("status").textContent = text;
-    $("status").className = "status" + (isError ? " error-text" : "");
+    if (!text) return;
+    if (!toastEl || !toastEl.isConnected) {
+      toastEl = document.createElement("div");
+      (document.body || document.documentElement).appendChild(toastEl);
+    }
+    toastEl.textContent = text;
+    toastEl.className = "toast show" + (isError ? " error" : "");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
   }
 
   function renderSummary() {
@@ -188,11 +192,13 @@
       main.append(name, meta);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.textContent = "复制";
+      btn.textContent = "复制链接";
+      btn.title = item.acceleratedUrl;
       btn.addEventListener("click", async () => {
         const ok = await send({ type: "COPY_TEXT", text: item.acceleratedUrl });
         btn.textContent = ok ? "已复制" : "失败";
-        setTimeout(() => (btn.textContent = "复制"), 1500);
+        setStatus(ok ? "已复制加速链接" : "复制失败", !ok);
+        setTimeout(() => (btn.textContent = "复制链接"), 1500);
       });
       row.append(main, btn);
       fragment.appendChild(row);
@@ -368,7 +374,6 @@
       state.testingSingle = false;
       state.testingId = null;
       state.testingDone = new Set();
-      setStatus("开始测速…");
       renderSummary();
       renderSources();
       const res = await send({ type: "RUN_SPEEDTEST" });

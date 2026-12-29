@@ -3,7 +3,8 @@ function createGGKDCore(api) {
   "use strict";
 
   const {
-    PROBE_URL,
+    PROBE_URLS,
+    newProbePlan,
     PROBE_WARMUP_MS,
     PROBE_WINDOW_MS,
     PROBE_MAX_BYTES,
@@ -31,6 +32,7 @@ function createGGKDCore(api) {
   const lastTestAt = Object.create(null);
 
   const SINGLE_RETEST_COOLDOWN_MS = 3000;
+  const PROBE_PLAN_TTL_MS = 5 * 60 * 1000;
 
   function startKeepAlive() {
     if (!keepAliveActive) { keepAliveActive = true; api.keepAlive(true); }
@@ -85,11 +87,30 @@ function createGGKDCore(api) {
     await api.storage.set({ history: [entry, ...(history || [])].slice(0, HISTORY_LIMIT) });
   }
 
-  /** One short steady-state range download; first round uses offset 0 like a real download. */
-  async function measureRound(source, offset, signal) {
-    const response = await fetch(source.prefix + PROBE_URL, {
+  /**
+   * Manual one-by-one tests share one probe file + offset set for 5 minutes so
+   * sources measured separately remain comparable; expired plans are replaced.
+   */
+  async function getSharedProbePlan() {
+    const { probePlan } = await api.storage.get({ probePlan: null });
+    if (probePlan && Date.now() - probePlan.at < PROBE_PLAN_TTL_MS &&
+        PROBE_URLS.includes(probePlan.url) &&
+        Array.isArray(probePlan.offsets) && probePlan.offsets.length === PROBE_ROUNDS_MAX) {
+      return probePlan;
+    }
+    const plan = { ...newProbePlan(), at: Date.now() };
+    await api.storage.set({ probePlan: plan });
+    return plan;
+  }
+
+  /** One short steady-state range download on a cold offset of a rotated file. */
+  async function measureRound(source, plan, roundIndex, signal) {
+    const response = await fetch(source.prefix + plan.url, {
       method: "GET",
-      headers: { Range: probeRange(PROBE_RANGE_SPAN, offset) },
+      headers: {
+        Range: probeRange(PROBE_RANGE_SPAN, plan.offsets[roundIndex]),
+        "Cache-Control": "no-cache"
+      },
       cache: "no-store",
       signal
     });
@@ -144,7 +165,7 @@ function createGGKDCore(api) {
   }
 
   /** Serial short rounds with early convergence; median resists jitter and stalls. */
-  async function measureSource(source, budgetMs) {
+  async function measureSource(source, plan, budgetMs) {
     const budgetEnd = performance.now() + Math.min(PROBE_TIMEOUT_MS, budgetMs || PROBE_TIMEOUT_MS);
     const rounds = [];
     let lastError = null;
@@ -154,7 +175,7 @@ function createGGKDCore(api) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), Math.min(PROBE_ROUND_TIMEOUT_MS, remaining));
       try {
-        rounds.push(await measureRound(source, i === 0 ? 0 : undefined, controller.signal));
+        rounds.push(await measureRound(source, plan, i, controller.signal));
         const summary = summarizeRounds(rounds.map((r) => r.speedBps));
         if (summary && summary.converged) break;
       } catch (err) {
@@ -196,6 +217,8 @@ function createGGKDCore(api) {
     startKeepAlive();
     const sources = state.settings.sources;
     const results = {};
+    const plan = { ...newProbePlan(), at: Date.now() };
+    await api.storage.set({ probePlan: plan });
     const globalEnd = performance.now() + PROBE_TOTAL_BUDGET_MS;
     try {
       for (let i = 0; i < sources.length; i++) {
@@ -208,10 +231,13 @@ function createGGKDCore(api) {
           (Math.max(0, globalEnd - performance.now()) / leftSources) * 2
         ));
         await api.storage.set({
-          speedtest: { results: { ...results }, running: true, currentId: source.id, index: i + 1, total: sources.length }
+          speedtest: {
+            results: { ...results }, running: true, currentId: source.id,
+            index: i + 1, total: sources.length, probeUrl: plan.url
+          }
         });
         await setBadge((i + 1) + "/" + sources.length);
-        results[source.id] = compactResult(await measureSource(source, budgetMs));
+        results[source.id] = compactResult(await measureSource(source, plan, budgetMs));
         lastTestAt[source.id] = Date.now();
       }
       // Final record holds only results + timestamp; all transient progress fields are dropped.
@@ -253,11 +279,12 @@ function createGGKDCore(api) {
     testing = true;
     startKeepAlive();
     try {
+      const plan = await getSharedProbePlan();
       await api.storage.set({
-        speedtest: { results, running: true, single: true, currentId: id }
+        speedtest: { results, running: true, single: true, currentId: id, probeUrl: plan.url }
       });
       await setBadge("测");
-      results[id] = compactResult(await measureSource(source));
+      results[id] = compactResult(await measureSource(source, plan));
       lastTestAt[id] = Date.now();
       const speedtest = { results, measuredAt: new Date().toISOString() };
       await api.storage.set({ speedtest });

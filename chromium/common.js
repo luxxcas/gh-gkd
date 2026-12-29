@@ -1,7 +1,8 @@
 /*
  * Pure logic layer shared by background, content and UI scripts (no browser APIs).
  * Owns source trust policy, settings migration, GitHub link detection/conversion,
- * probe parameters and formatting. Safe to unit-test in a plain JS VM.
+ * ranking and formatting. Probe strategy lives in probe.js. Safe to unit-test
+ * in a plain JS VM.
  */
 var GHAccel = (() => {
   "use strict";

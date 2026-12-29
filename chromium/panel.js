@@ -144,8 +144,11 @@
     $("speedtest-btn").disabled = state.testing;
     $("speedtest-btn").textContent = state.testing ? "测速中…" : "测速并优选";
     $("summary").textContent = !settings.enabled ? "已暂停" : "当前源：" + settings.selectedId;
+    const phase = state.speedtest && state.speedtest.phase;
     $("measured-at").textContent = state.testing
-      ? "正在逐个测速，结果会实时显示"
+      ? (phase === "spread" ? "正在复核波动较大的源…"
+        : phase === "tiebreak" ? "正在复核最快的两条…"
+        : "正在逐个测速，结果会实时显示")
       : "测速时间：" + formatTime(state.speedtest && state.speedtest.measuredAt);
   }
 
@@ -216,6 +219,9 @@
         metric.appendChild(inline);
       } else if (result && result.status === "ok") {
         speed.textContent = formatSpeed(result.speedBps);
+        if (result.minBps && result.maxBps && result.maxBps > result.minBps * 1.05) {
+          speed.title = "多次测速范围：" + formatSpeed(result.minBps) + "～" + formatSpeed(result.maxBps);
+        }
         metric.append(speed);
       } else if (result) {
         speed.className = "error";

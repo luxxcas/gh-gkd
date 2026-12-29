@@ -234,4 +234,18 @@ const manual = await core.handleMessage({ type: "CHECK_UPDATE", auto: false });
 assert.equal(manual.cached, undefined);
 assert.equal(manual.latest.tag, "v0.0.1-beta2");
 
+// Selecting a source must persist its exact id (radio value must never be omitted).
+const chosen = "gh.mili.one";
+const picked = await core.handleMessage({ type: "UPDATE_SETTINGS", patch: { selectedId: chosen } });
+assert.equal(picked.selectedId, chosen);
+assert.equal((await core.handleMessage({ type: "GET_STATE" })).settings.selectedId, chosen);
+
+// Firefox badge compaction: keep x/y when <=3 chars, show index when 10 sources.
+assert.equal(A.compactBadge("1/6"), "1/6");
+assert.equal(A.compactBadge("9/9"), "9/9");
+assert.equal(A.compactBadge("1/10"), "1");
+assert.equal(A.compactBadge("10/10"), "10");
+assert.equal(A.compactBadge("✓"), "✓");
+assert.equal(A.compactBadge(""), "");
+
 console.log("core tests passed");

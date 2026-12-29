@@ -176,6 +176,7 @@
       const radio = document.createElement("input");
       radio.type = "radio";
       radio.name = "accel-source";
+      radio.value = source.id;
       radio.checked = source.id === settings.selectedId;
       radio.disabled = !settings.enabled;
       radio.title = "选用此源";
@@ -359,7 +360,9 @@
 
     const list = $("source-list");
     list.addEventListener("change", (e) => {
-      if (e.target.name === "accel-source") update({ selectedId: e.target.value });
+      if (e.target.name === "accel-source" && e.target.value) {
+        update({ selectedId: e.target.value });
+      }
     });
     list.addEventListener("click", async (e) => {
       if (e.target.closest(".drag-handle")) return;
@@ -377,9 +380,12 @@
         await load();
         return;
       }
-      if (state.settings.enabled) {
-        const radio = row.querySelector('input[type="radio"]');
-        if (radio && !radio.checked) radio.checked = true;
+      // Radio clicks are handled by the change listener; row clicks must persist
+      // the selection rather than only flipping the radio visual.
+      if (state.settings.enabled && !e.target.matches('input[type="radio"]')) {
+        if (state.settings.selectedId !== row.dataset.id) {
+          await update({ selectedId: row.dataset.id });
+        }
       }
     });
 

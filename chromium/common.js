@@ -354,6 +354,12 @@ var GHAccel = (() => {
       " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
   }
 
+  /** Firefox badge fits ~4 chars; keep x/y only when <=3 chars, else show progress index. */
+  function compactBadge(text) {
+    const m = /^(\d+)\/(\d+)$/.exec(String(text || ""));
+    return m && m[0].length > 3 ? m[1] : String(text || "");
+  }
+
   function fileNameFromUrl(url) {
     try {
       const path = new URL(url).pathname;
@@ -394,6 +400,7 @@ var GHAccel = (() => {
     buildAcceleratedUrl,
     formatSpeed,
     formatTime,
+    compactBadge,
     fileNameFromUrl
   };
 })();

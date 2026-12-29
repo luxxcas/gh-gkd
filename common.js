@@ -39,59 +39,6 @@ var GHAccel = (() => {
 
   const ACTIONS = ["open-copy", "open", "copy"];
 
-  // Pool of stable public GitHub Release assets (64 / 95 / 76 / 216 MB).
-  // One is chosen at random per test run and shared by every source, so no single
-  // URL gets permanently cached by proxies and cross-source comparison stays fair.
-  const PROBE_URLS = [
-    "https://github.com/git-for-windows/git/releases/download/" +
-      "v2.50.0.windows.1/PortableGit-2.50.0-64-bit.7z.exe",
-    "https://github.com/KaringX/clashmi/releases/download/" +
-      "v1.0.35.3002/clashmi_1.0.35.3002_macos_universal.dmg",
-    "https://github.com/m2team/NanaZip/releases/download/" +
-      "7.0.1935.0/NanaZip_7.0.1935.0_DebugSymbols.zip",
-    "https://github.com/VSCodium/vscodium/releases/download/" +
-      "1.143.17232/codium-1.143.17232-el8.x86_64.rpm"
-  ];
-  const PROBE_URL = PROBE_URLS[0];
-  // Parallel handshake + single steady sweep (one pass, one spinner per source):
-  //   1. Parallel handshake: open all sources at once and read 64 KB (DNS/TLS/
-  //      proxy upstream pool warm in ~1-2 s total, no bandwidth competition on
-  //      the actual throughput numbers because results are discarded).
-  //   2. Single steady sweep: visit each source ONCE; on its own connection
-  //      discard 2 MB (TCP slow start / proxy ramp) then time the next 4 MB.
-  //      Fast links finish in ~0.3 s, slow links get more time — no second pass.
-  //   3. Tie-break only the closest top 2 (within 1.2x) if needed.
-  //   Manual single-source test uses the exact same sample function and budget.
-  const PROBE_HANDSHAKE_BYTES = 64 * 1024;
-  const PROBE_HANDSHAKE_TIMEOUT_MS = 2000;
-  const PROBE_WARMUP_BYTES = 2 * 1024 * 1024;
-  const PROBE_SAMPLE_BYTES = 4 * 1024 * 1024;
-  const PROBE_MIN_BYTES = 256 * 1024;
-  const PROBE_SAMPLE_TIMEOUT_MS = 5000;
-  const PROBE_TIEBREAK_RATIO = 1.2;
-  const PROBE_CONVERGE_RATIO = 1.5;
-  const PROBE_ROUNDS_MAX = 2;
-  const PROBE_INTER_SOURCE_PAUSE_MS = 80;
-  const PROBE_TOTAL_BUDGET_MS = 45000;
-  const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
-
-  // Cold random offset for every round, shared across all sources in one test run.
-  function randomProbeOffset() {
-    return 1024 * 1024 + Math.floor(Math.random() * 32 * 1024 * 1024);
-  }
-
-  function probeRange(bytes, offset) {
-    const start = typeof offset === "number" ? offset : randomProbeOffset();
-    return "bytes=" + start + "-" + (start + bytes - 1);
-  }
-
-  function newProbePlan() {
-    return {
-      url: PROBE_URLS[Math.floor(Math.random() * PROBE_URLS.length)],
-      offsets: Array.from({ length: PROBE_ROUNDS_MAX }, randomProbeOffset)
-    };
-  }
-
   const GITHUB_DOWNLOAD_HOSTS = new Set([
     "codeload.github.com",
     "objects.githubusercontent.com",
@@ -265,21 +212,6 @@ var GHAccel = (() => {
     };
   }
 
-  /** Robust median + convergence check for independent short measurement rounds. */
-  function summarizeRounds(speeds) {
-    if (!speeds || !speeds.length) return null;
-    const sorted = speeds.slice().sort((a, b) => a - b);
-    const mid = Math.floor(sorted.length / 2);
-    // Proper median (mean of two middle samples when even) avoids the upward bias
-    // of picking sorted[len/2] on two rounds.
-    const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-    return {
-      median,
-      spread: sorted[sorted.length - 1] / Math.max(1, sorted[0]),
-      converged: sorted.length >= 2 && sorted[sorted.length - 1] / Math.max(1, sorted[0]) <= PROBE_CONVERGE_RATIO
-    };
-  }
-
   function isUsable(result) {
     return !!(result && result.status === "ok" && result.speedBps > 0);
   }
@@ -372,24 +304,6 @@ var GHAccel = (() => {
     BUILTIN_SOURCES,
     DIRECT_SOURCE,
     ACTIONS,
-    PROBE_URL,
-    PROBE_URLS,
-    randomProbeOffset,
-    newProbePlan,
-    PROBE_HANDSHAKE_BYTES,
-    PROBE_HANDSHAKE_TIMEOUT_MS,
-    PROBE_WARMUP_BYTES,
-    PROBE_SAMPLE_BYTES,
-    PROBE_MIN_BYTES,
-    PROBE_SAMPLE_TIMEOUT_MS,
-    PROBE_TIEBREAK_RATIO,
-    PROBE_CONVERGE_RATIO,
-    PROBE_ROUNDS_MAX,
-    PROBE_INTER_SOURCE_PAUSE_MS,
-    PROBE_TOTAL_BUDGET_MS,
-    PROBE_RANGE_SPAN,
-    probeRange,
-    summarizeRounds,
     defaultSettings,
     normalizeSource,
     validateSourceInput,

@@ -41,6 +41,41 @@ function createGGKDCore(api) {
     if (keepAliveActive) { keepAliveActive = false; api.keepAlive(false); }
   }
 
+  /** Compare release tags like "2.1.0-beta12" vs "2.1.0" or "2.2.0-beta1". */
+  function compareTags(a, b) {
+    const parse = (tag) => {
+      const m = String(tag || "").replace(/^v/, "").match(/^(\d+(?:\.\d+)*)(?:-beta(\d+))?/i);
+      return m
+        ? { nums: m[1].split(".").map(Number), beta: m[2] ? Number(m[2]) : Infinity }
+        : { nums: [0], beta: 0 };
+    };
+    const pa = parse(a), pb = parse(b);
+    for (let i = 0; i < Math.max(pa.nums.length, pb.nums.length); i++) {
+      const d = (pa.nums[i] || 0) - (pb.nums[i] || 0);
+      if (d) return d > 0 ? 1 : -1;
+    }
+    return pa.beta === pb.beta ? 0 : pa.beta > pb.beta ? 1 : -1;
+  }
+
+  async function checkUpdate() {
+    const response = await fetch("https://api.github.com/repos/luxxcas/gh-gkd/releases?per_page=20", {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "GGKD" },
+      cache: "no-store"
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const list = await response.json();
+    if (!Array.isArray(list) || !list.length) return { ok: true, latest: null };
+    const current = api.getVersion();
+    let best = null;
+    for (const item of list) {
+      const tag = item.tag_name || "";
+      if (compareTags(tag, current) > 0 && (!best || compareTags(tag, best.tag) > 0)) {
+        best = { tag, url: item.html_url, prerelease: !!item.prerelease };
+      }
+    }
+    return { ok: true, current, latest: best };
+  }
+
   function errorText(err) {
     const msg = (err && err.message) || "";
     if (err && err.name === "AbortError") return "超时";
@@ -373,6 +408,11 @@ function createGGKDCore(api) {
         return runSpeedTest();
       case "RUN_SINGLE_SPEEDTEST":
         return runSingleSpeedTest(message.id);
+      case "CHECK_UPDATE":
+        return checkUpdate();
+      case "OPEN_URL":
+        if (message.url && /^https:\/\//i.test(message.url)) api.openUrl(message.url);
+        return { ok: true };
       case "NOTIFY_CONVERTED":
         await pushHistory({
           originalUrl: message.originalUrl,

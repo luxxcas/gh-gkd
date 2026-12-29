@@ -35,6 +35,8 @@
     },
     writeClipboard,
     keepAlive: () => {},
+    getVersion: () => (typeof GGKD_RELEASE_TAG === "string" ? GGKD_RELEASE_TAG : browser.runtime.getManifest().version),
+    openUrl: (url) => browser.tabs.create({ url }),
     createMenu: (id, title, onClick) => {
       if (!browser.menus || !browser.menus.create) return;
       browser.menus.create({ id, title, contexts: ["link", "selection"] });

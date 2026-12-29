@@ -9,10 +9,19 @@
   <header class="head">
     <img class="logo" src="icons/icon-48.png" alt="">
     <div class="head-text">
-      <h1>GGKD</h1>
+      <h1>GGKD <span id="version" class="version"></span></h1>
       <p id="summary" class="muted"></p>
     </div>
+    <div class="head-tools">
+      <button id="theme-toggle" class="mini-btn" type="button" title="切换亮色/暗色主题">暗色</button>
+      <button id="update-check-btn" class="mini-btn" type="button" title="检查是否有新版本">检查更新</button>
+    </div>
   </header>
+
+  <div id="update-banner" class="update-banner" hidden>
+    <span id="update-text"></span>
+    <a id="update-link" href="#">前往下载</a>
+  </div>
 
   <section class="card">
     <div class="toggle-row">
@@ -57,12 +66,11 @@
 
     <div id="source-list" class="source-list"></div>
     <p id="measured-at" class="muted small time-line"></p>
-    <p class="muted small hint-line">逐个多测几轮，自动用最快的源 · 约 30 秒，流量不大</p>
   </section>
 
   <section class="card">
     <div class="section-head">
-      <h2>最近加速的下载链接</h2>
+      <h2>最近加速记录</h2>
       <button id="clear-btn" class="link-btn" type="button">清空</button>
     </div>
     <div id="history-list"></div>
@@ -70,6 +78,7 @@
 
   <footer>Ctrl / Shift / Alt + 点击走原始直链</footer>
 
+  <script src="version.js"></script>
   <script src="shim.js"></script>
   <script src="common.js"></script>
   <script src="panel.js"></script>

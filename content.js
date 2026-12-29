@@ -55,6 +55,9 @@
         .close { background: none; border: 0; color: #8b949e; cursor: pointer; font-size: 15px; padding: 0; }
         .retry { margin-top: 5px; background: #2f81f7; border: 0; color: #fff;
           border-radius: 5px; padding: 3px 8px; cursor: pointer; font-size: 11px; }
+        :host([data-theme="dark"]) .box { background: #161b22; color: #e6edf3; border: 1px solid #30363d; }
+        :host([data-theme="dark"]) .detail { color: #8b949e; }
+        :host([data-theme="dark"]) .close { color: #8b949e; }
       `;
       shadow.appendChild(style);
       const box = document.createElement("div");
@@ -62,6 +65,7 @@
       shadow.appendChild(box);
       (document.body || document.documentElement).appendChild(toastHost);
     }
+    toastHost.dataset.theme = settings.theme === "dark" ? "dark" : "light";
     const box = toastHost.shadowRoot.querySelector(".box");
     box.textContent = "";
     const content = document.createElement("div");

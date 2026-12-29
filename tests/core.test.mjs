@@ -147,6 +147,8 @@ const api = {
   setBadge: async () => {},
   writeClipboard: async () => true,
   keepAlive: () => {},
+  getVersion: () => "2.1.0-beta12",
+  openUrl: () => {},
   createMenu: () => {}
 };
 const fakeReader = () => ({
@@ -158,6 +160,12 @@ const requests = [];
 const svcCtx = {
   GHAccel: A, performance, setTimeout, clearTimeout, AbortController, Uint8Array,
   fetch: async (url, opts) => {
+    if (url.includes("api.github.com/repos/luxxcas/gh-gkd/releases")) {
+      return { ok: true, json: async () => [
+        { tag_name: "v2.1.0-beta13", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v2.1.0-beta13", prerelease: true },
+        { tag_name: "v2.1.0-beta11", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v2.1.0-beta11", prerelease: true }
+      ] };
+    }
     requests.push({ url, range: opts.headers.Range });
     return { status: 206, ok: true, body: { getReader: fakeReader } };
   }
@@ -199,5 +207,10 @@ assert.ok(secondBatch.length > 0);
 assert.ok(secondBatch.every((r) => r.url.includes(store.probePlan.url)));
 assert.equal(secondBatch[0].range, "bytes=" + store.probePlan.offsets[0] + "-" +
   (store.probePlan.offsets[0] + A.PROBE_RANGE_SPAN - 1));
+
+// Update check compares beta tags numerically.
+const upd = await core.handleMessage({ type: "CHECK_UPDATE" });
+assert.equal(upd.ok, true);
+assert.equal(upd.latest.tag, "v2.1.0-beta13");
 
 console.log("core tests passed");

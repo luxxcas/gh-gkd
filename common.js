@@ -99,6 +99,7 @@ var GHAccel = (() => {
       selectedId: BUILTIN_SOURCES[0].id,
       sources: BUILTIN_SOURCES.map((s) => ({ ...s })),
       sortMode: "manual",
+      theme: "light",
       schema: 3
     };
   }
@@ -239,6 +240,7 @@ var GHAccel = (() => {
       selectedId,
       sources,
       sortMode: raw.sortMode === "speed" ? "speed" : "manual",
+      theme: raw.theme === "dark" ? "dark" : "light",
       schema: 3
     };
   }

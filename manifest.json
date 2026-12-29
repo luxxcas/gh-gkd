@@ -31,7 +31,7 @@
     "browser_style": true
   },
   "background": {
-    "scripts": ["common.js", "core.js", "background.js"]
+    "scripts": ["version.js", "common.js", "core.js", "background.js"]
   },
   "content_scripts": [
     {

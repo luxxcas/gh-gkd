@@ -57,8 +57,16 @@
     toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
   }
 
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+  }
+
   function renderSummary() {
     const { settings } = state;
+    applyTheme(settings.theme);
+    $("version").textContent = "v" + (typeof GGKD_RELEASE_TAG === "string"
+      ? GGKD_RELEASE_TAG : browser.runtime.getManifest().version);
+    $("theme-toggle").textContent = settings.theme === "dark" ? "亮色" : "暗色";
     $("enabled").checked = settings.enabled;
     $("action").value = settings.action;
     $("sort-mode").value = settings.sortMode;
@@ -216,6 +224,37 @@
     $("enabled").addEventListener("change", (e) => update({ enabled: e.target.checked }));
     $("action").addEventListener("change", (e) => update({ action: e.target.value }));
     $("sort-mode").addEventListener("change", (e) => update({ sortMode: e.target.value }));
+    $("theme-toggle").addEventListener("click", () => {
+      update({ theme: state.settings.theme === "dark" ? "light" : "dark" });
+    });
+
+    let updateUrl = "";
+    $("update-check-btn").addEventListener("click", async () => {
+      const btn = $("update-check-btn");
+      btn.disabled = true;
+      btn.textContent = "检查中…";
+      const res = await send({ type: "CHECK_UPDATE" });
+      btn.disabled = false;
+      btn.textContent = "检查更新";
+      const banner = $("update-banner");
+      if (!res || !res.ok) {
+        setStatus("检查失败，请稍后重试", true);
+        return;
+      }
+      if (res.latest) {
+        updateUrl = res.latest.url;
+        $("update-text").textContent = "发现新版本 v" + res.latest.tag.replace(/^v/, "");
+        banner.hidden = false;
+        setStatus("发现新版本 v" + res.latest.tag.replace(/^v/, ""));
+      } else {
+        banner.hidden = true;
+        setStatus("已是最新版本");
+      }
+    });
+    $("update-link").addEventListener("click", (e) => {
+      e.preventDefault();
+      if (updateUrl) send({ type: "OPEN_URL", url: updateUrl });
+    });
 
     $("add-toggle").addEventListener("click", () => {
       const form = $("add-form");

@@ -1,6 +1,6 @@
 /* Chromium MV3 adapter: injects chrome APIs into the shared GGKD core. */
 "use strict";
-importScripts("common.js", "core.js");
+importScripts("version.js", "common.js", "core.js");
 
 let offscreenPromise = null;
 let keepAliveTimer = null;
@@ -42,6 +42,8 @@ const core = createGGKDCore({
     if (text) await chrome.action.setBadgeBackgroundColor({ color: "#2F81F7" });
   },
   writeClipboard,
+  getVersion: () => (typeof GGKD_RELEASE_TAG === "string" ? GGKD_RELEASE_TAG : chrome.runtime.getManifest().version),
+  openUrl: (url) => chrome.tabs.create({ url }),
   // MV3 service workers sleep when idle; a light storage read keeps them alive during a test.
   keepAlive: (active) => {
     if (keepAliveTimer) clearInterval(keepAliveTimer);

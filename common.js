@@ -53,22 +53,26 @@ var GHAccel = (() => {
       "1.143.17232/codium-1.143.17232-el8.x86_64.rpm"
   ];
   const PROBE_URL = PROBE_URLS[0];
-  // Byte-based steady-state sampling, identical for global and single-source tests:
-  //   TCP slow start / proxy ramp-up makes the first ~1 MB far slower than the
-  //   sustained rate (real measurement: 0.8 MB/s for first 1 MB vs 4 MB/s for the
-  //   next 2 MB). Time-based short windows mistake ramp-up for steady throughput
-  //   and underestimate fast links by 5-10x. Discard a byte-based 1 MB warmup,
-  //   then time the next fixed 2 MB sample — scale-invariant from 1 to 20 MB/s.
-  //   All sources run serially with a short pause; no parallel burst can trigger
-  //   bandwidth/proxy throttling or distort the comparison.
-  const PROBE_WARMUP_BYTES = 1024 * 1024;
-  const PROBE_SAMPLE_BYTES = 2 * 1024 * 1024;
+  // Round-robin steady-state tournament (global & manual share identical round math):
+  //   Pass 0: cheap 256 KB touch of EVERY source to equalize DNS/TLS/proxy handshake
+  //           state before any speed is recorded. Without it, a global test leaves
+  //           all connections warm, so later manual single-source tests are
+  //           structurally faster and cannot be compared with global results.
+  //   Rounds 1-2: measure every source in the SAME order each round (round-robin),
+  //           so all sources' samples are close in time and network drift cannot
+  //           favor whichever source happened to be measured during a good minute.
+  //           Each round discards 512 KB (slow start / buffer ramp) then times the
+  //           next 1.5 MB; per-source median of rounds resists jitter.
+  const PROBE_TOUCH_BYTES = 256 * 1024;
+  const PROBE_TOUCH_TIMEOUT_MS = 2200;
+  const PROBE_WARMUP_BYTES = 512 * 1024;
+  const PROBE_SAMPLE_BYTES = 1536 * 1024;
   const PROBE_MIN_BYTES = 128 * 1024;
-  const PROBE_ROUNDS_MAX = 3;
+  const PROBE_ROUND_TIMEOUT_MS = 3500;
+  const PROBE_ROUNDS = 2;
   const PROBE_CONVERGE_RATIO = 1.5;
-  const PROBE_ROUND_TIMEOUT_MS = 4000;
-  const PROBE_TIMEOUT_MS = 7000; // per-source budget, identical for global & manual
-  const PROBE_INTER_SOURCE_PAUSE_MS = 200;
+  const PROBE_ROUNDS_MAX = 4;
+  const PROBE_INTER_SOURCE_PAUSE_MS = 100;
   const PROBE_TOTAL_BUDGET_MS = 55000;
   const PROBE_RANGE_SPAN = 8 * 1024 * 1024;
 
@@ -373,13 +377,15 @@ var GHAccel = (() => {
     PROBE_URLS,
     randomProbeOffset,
     newProbePlan,
+    PROBE_TOUCH_BYTES,
+    PROBE_TOUCH_TIMEOUT_MS,
     PROBE_WARMUP_BYTES,
     PROBE_SAMPLE_BYTES,
     PROBE_MIN_BYTES,
-    PROBE_ROUNDS_MAX,
-    PROBE_CONVERGE_RATIO,
     PROBE_ROUND_TIMEOUT_MS,
-    PROBE_TIMEOUT_MS,
+    PROBE_ROUNDS,
+    PROBE_CONVERGE_RATIO,
+    PROBE_ROUNDS_MAX,
     PROBE_INTER_SOURCE_PAUSE_MS,
     PROBE_TOTAL_BUDGET_MS,
     PROBE_RANGE_SPAN,

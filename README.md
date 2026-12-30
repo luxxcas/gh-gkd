@@ -4,7 +4,7 @@
 
 **点一下 GitHub 下载链接，自动换用更快的线路；不用改链接，也不用开代理。**
 
-[![版本](https://img.shields.io/badge/版本-v0.0.1-0969da?style=flat-square)](https://github.com/luxxcas/gh-gkd/releases/latest)
+[![版本](https://img.shields.io/github/v/release/luxxcas/gh-gkd?style=flat-square&label=版本)](https://github.com/luxxcas/gh-gkd/releases/latest)
 [![Firefox](https://img.shields.io/badge/Firefox-142%2B-ff7139?style=flat-square)](https://github.com/luxxcas/gh-gkd/releases/latest)
 [![Chrome / Edge](https://img.shields.io/badge/Chrome%20%2F%20Edge-支持-4285f4?style=flat-square)](https://github.com/luxxcas/gh-gkd/releases/latest)
 [![协议](https://img.shields.io/badge/协议-GPL--3.0-2da44e?style=flat-square)](LICENSE)
@@ -39,13 +39,13 @@
 
 ### Firefox
 
-1. 下载 `ggkd-0.0.1-firefox-sideload-signed.xpi`（**Mozilla 签名 · 自分发版，非商店上架**；重启后保留，有新版本会自动更新）。
+1. 在[最新版本页面](https://github.com/luxxcas/gh-gkd/releases/latest)下载文件名以 `-firefox-sideload-signed.xpi` 结尾的安装包（**Mozilla 签名 · 自分发版，非商店上架**；重启后保留，有新版本会自动更新）。
 2. 地址栏输入 `about:addons` → 右上角齿轮 →「从文件安装附加组件」，选中刚下载的文件即可；也可以直接把文件拖进 Firefox 窗口。
 3. 也可用 Firefox 附加组件商店版，二选一安装即可，不要同时装两份。
 
 ### Chrome / Edge / Brave
 
-1. 下载并解压 `ggkd-0.0.1-chromium.zip`。
+1. 在[最新版本页面](https://github.com/luxxcas/gh-gkd/releases/latest)下载文件名以 `-chromium.zip` 结尾的侧载包并解压。
 2. 地址栏输入 `chrome://extensions`（Edge 为 `edge://extensions`）。
 3. 打开右上角「开发者模式」→「加载已解压的扩展程序」→ 选择解压出来的文件夹。
 

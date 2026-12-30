@@ -179,7 +179,7 @@ footer { font-size: 10px; color: var(--muted); text-align: center; padding: 6px 
 .help li { margin-bottom: 5px; }
 
 .donate { margin-top: 9px; padding: 9px 4px 2px; border-top: 1px solid var(--border-soft); }
-.donate-link { border: 0; background: none; color: var(--accent); font-size: 11px; font-weight: 600; padding: 0 2px; }
+.donate-link { border: 0; background: none; color: var(--accent); font-size: 11px; font-weight: 400; padding: 0 2px; }
 .donate-link:hover:not(:disabled) { background: none; text-decoration: underline; }
 .donate-caption { margin-top: 2px; font-size: 10px; color: var(--faint); }
 .donate-caption s { text-decoration-thickness: 1px; }

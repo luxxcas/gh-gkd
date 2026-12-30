@@ -80,11 +80,14 @@ function createGGKDCore(api) {
       if (!response.ok) throw new Error("HTTP " + response.status);
       const list = await response.json();
       if (!Array.isArray(list) || !list.length) throw new Error("暂无发布信息");
+      // Only stable (non-prerelease) releases are user-facing upgrades; beta
+      // tags are internal test builds and must never trigger an update prompt.
       let best = null;
       for (const item of list) {
+        if (item.prerelease || item.draft) continue;
         const tag = item.tag_name || "";
         if (compareTags(tag, current) > 0 && (!best || compareTags(tag, best.tag) > 0)) {
-          best = { tag, url: item.html_url, prerelease: !!item.prerelease };
+          best = { tag, url: item.html_url };
         }
       }
       await api.storage.set({

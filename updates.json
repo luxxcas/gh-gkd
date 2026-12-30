@@ -1,11 +1,11 @@
 {
   "addons": {
-    "ggkd@luxxcas": {
+    "ggkd-sideload@luxxcas": {
       "updates": [
         {
           "version": "0.0.1.21",
-          "update_link": "https://github.com/luxxcas/gh-gkd/releases/download/v0.0.1/ggkd-0.0.1-firefox.xpi",
-          "update_hash": "sha256:e6ae9d2787fc350a2ae301f7ff74fb376509bb549db423ae25c2d2fd27a4794d",
+          "update_link": "https://github.com/luxxcas/gh-gkd/releases/download/v0.0.1/ggkd-0.0.1-firefox-sideload-signed.xpi",
+          "update_hash": "sha256:e32f5b9a826fdffa0816411b47754dedce06f4579052ec5187f0fd8d64ca54ac",
           "applications": {
             "gecko": {
               "strict_min_version": "142.0"

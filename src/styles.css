@@ -193,12 +193,17 @@ footer { font-size: 10px; color: var(--muted); text-align: center; padding: 6px 
   position: relative; width: min(300px, 100%); padding: 18px 16px 14px; border-radius: 10px;
   background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow); text-align: center;
 }
-.modal-card img { display: block; width: 100%; height: auto; margin: 0 auto 8px; }
+.modal-card img {
+  display: block; width: 100%; height: auto; margin: 0 auto 8px;
+  background: #fff; border-radius: 6px; padding: 6px;
+}
 .modal-close {
   position: absolute; top: 6px; right: 8px; width: 24px; height: 24px; padding: 0;
   border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1;
 }
 .modal-close:hover { color: var(--text); background: var(--hover); }
+.modal-close:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; border-radius: 4px; }
+.modal-close:focus:not(:focus-visible) { outline: none; }
 
 .toast {
   position: fixed; left: 50%; bottom: 16px; transform: translate(-50%, 8px);

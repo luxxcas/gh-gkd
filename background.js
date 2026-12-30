@@ -45,6 +45,6 @@
     }
   });
 
-  browser.runtime.onMessage.addListener((msg) => core.handleMessage(msg));
+  browser.runtime.onMessage.addListener((msg) => core.handleMessage(msg).catch(() => null));
   core.initMenus();
 })();

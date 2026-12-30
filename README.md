@@ -39,9 +39,9 @@
 
 ### Firefox
 
-1. 下载 `ggkd-0.0.1-firefox.xpi`。
-2. 地址栏输入 `about:addons` → 右上角齿轮 →「从文件安装附加组件」，选中刚下载的文件即可。
-3. 若提示未签名，可在 `about:config` 中将 `xpinstall.signatures.required` 设为 `false`，或使用 Firefox 开发版。
+1. 下载 `ggkd-0.0.1-firefox-sideload-signed.xpi`（**Mozilla 签名 · 自分发版，非商店上架**；重启后保留，有新版本会自动更新）。
+2. 地址栏输入 `about:addons` → 右上角齿轮 →「从文件安装附加组件」，选中刚下载的文件即可；也可以直接把文件拖进 Firefox 窗口。
+3. 也可用 Firefox 附加组件商店版，二选一安装即可，不要同时装两份。
 
 ### Chrome / Edge / Brave
 

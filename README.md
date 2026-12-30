@@ -13,7 +13,7 @@
 
 <table>
 <tr>
-<td width="62%" valign="top">
+<td width="76%" valign="top">
 
 > 下载 GitHub 上的安装包、源码包总是转圈，或者只有几十 KB/s？装好 GGKD 后，照常点下载就行，剩下的交给它。
 
@@ -25,9 +25,9 @@
 - **用着省心**：亮色 / 暗色主题、最近加速记录、配置导出与导入；只提醒**正式版**更新，不会被内部测试版打扰。
 
 </td>
-<td width="38%" valign="top" align="center">
+<td width="24%" valign="top" align="center">
 
-<img src="docs/preview.png" width="220" alt="GGKD 插件界面">
+<img src="docs/preview.png" width="220" style="max-width:100%;height:auto;" alt="GGKD 插件界面">
 
 </td>
 </tr>

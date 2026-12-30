@@ -66,7 +66,12 @@
     const res = await send({ type: "CHECK_UPDATE", auto });
     if (!auto) { btn.disabled = false; btn.textContent = "检查更新"; }
     checkingUpdate = false;
-    if (res && res.cached) return; // daily gate already satisfied: stay silent
+    if (res && res.cached) {
+      // Daily gate already satisfied: stay silent (no toast), but still show a
+      // cached stable-release banner so reopening the popup cannot hide it.
+      if (res.latest) showUpdateBanner(res.latest);
+      return;
+    }
     if (!res || !res.ok) {
       setStatus(auto ? "自动检查更新失败，可稍后手动重试" : "检查更新失败，请稍后重试", true);
       return;
@@ -514,6 +519,26 @@
       setStatus(res && res.ok ? "已恢复内置" : "操作失败", !(res && res.ok));
     });
     $("clear-btn").addEventListener("click", () => send({ type: "CLEAR_HISTORY" }));
+
+    // Author reward code dialog: static local asset, no network request.
+    const donateBtn = $("donate-btn");
+    const donateModal = $("donate-modal");
+    const donateClose = $("donate-close");
+    const closeDonate = () => {
+      donateModal.hidden = true;
+      donateBtn.focus();
+    };
+    donateBtn.addEventListener("click", () => {
+      donateModal.hidden = false;
+      donateClose.focus();
+    });
+    donateClose.addEventListener("click", closeDonate);
+    donateModal.addEventListener("click", (e) => {
+      if (e.target === donateModal) closeDonate();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !donateModal.hidden) closeDonate();
+    });
 
     browser.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;

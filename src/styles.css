@@ -178,6 +178,28 @@ footer { font-size: 10px; color: var(--muted); text-align: center; padding: 6px 
 .help { margin: 8px 0 0; padding-left: 17px; color: var(--text); font-size: 11px; }
 .help li { margin-bottom: 5px; }
 
+.donate { margin-top: 9px; padding: 9px 4px 2px; border-top: 1px solid var(--border-soft); }
+.donate-link { border: 0; background: none; color: var(--accent); font-size: 11px; font-weight: 600; padding: 0 2px; }
+.donate-link:hover:not(:disabled) { background: none; text-decoration: underline; }
+.donate-caption { margin-top: 2px; font-size: 10px; color: var(--faint); }
+.donate-caption s { text-decoration-thickness: 1px; }
+.modal[hidden] { display: none; }
+.modal {
+  position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(31, 35, 40, .55);
+}
+:root[data-theme="dark"] .modal { background: rgba(0, 0, 0, .72); }
+.modal-card {
+  position: relative; width: min(300px, 100%); padding: 18px 16px 14px; border-radius: 10px;
+  background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow); text-align: center;
+}
+.modal-card img { display: block; width: 100%; height: auto; margin: 0 auto 8px; }
+.modal-close {
+  position: absolute; top: 6px; right: 8px; width: 24px; height: 24px; padding: 0;
+  border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1;
+}
+.modal-close:hover { color: var(--text); background: var(--hover); }
+
 .toast {
   position: fixed; left: 50%; bottom: 16px; transform: translate(-50%, 8px);
   z-index: 9999; max-width: min(340px, calc(100vw - 24px)); padding: 7px 12px;

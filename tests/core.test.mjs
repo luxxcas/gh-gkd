@@ -4,7 +4,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
 const ctx = { URL, Set, Map, Math, Date, String, Array, isFinite, decodeURIComponent };
 vm.runInNewContext(fs.readFileSync(path.join(root, "common.js"), "utf8"), ctx);
 const A = ctx.GHAccel;
@@ -549,5 +549,28 @@ const betaOnly = await betaOnlyCtx.createGGKDCore(betaOnlyApi)
   .handleMessage({ type: "CHECK_UPDATE", auto: false });
 assert.equal(betaOnly.ok, true);
 assert.equal(betaOnly.latest, null, "beta tags must never trigger an update prompt");
+// A stable release must outrank the last beta (no version downgrade).
+const stableReadyCtx = {
+  GHAccel: A, performance: fakePerf, setTimeout: fastSetTimeout, clearTimeout,
+  AbortController, Uint8Array, fetch: async () => ({ ok: true, json: async () => [
+    { tag_name: "v0.0.1-beta20", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1-beta20", prerelease: true },
+    { tag_name: "v0.0.1", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1", prerelease: false }
+  ] })
+};
+const stableReadyStore = { settings: A.defaultSettings(), speedtest: null, history: [] };
+const stableReadyApi = {
+  storage: {
+    get: async (d) => ({ ...d, ...stableReadyStore }),
+    set: async (v) => Object.assign(stableReadyStore, v)
+  },
+  setBadge: async () => {}, writeClipboard: async () => true,
+  keepAlive: () => {}, getVersion: () => "0.0.1-beta20",
+  openUrl: () => {}, createMenu: () => {}
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), stableReadyCtx);
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), stableReadyCtx);
+const stableReady = await stableReadyCtx.createGGKDCore(stableReadyApi)
+  .handleMessage({ type: "CHECK_UPDATE", auto: false });
+assert.equal(stableReady.latest && stableReady.latest.tag, "v0.0.1");
 
 console.log("core tests passed");

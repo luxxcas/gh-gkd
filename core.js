@@ -217,12 +217,24 @@ function createGGKDCore(api) {
           await setBadge("核", "GGKD · 复核 " + (i + 1) + "/2");
           const r = await probe.measureSource(source, plan);
           if (r.status === "ok") {
-            out.log.tiebreak[source.id] = probe.sampleLog(r);
-            out.log.results[source.id] = Math.round(r.speedBps / 1024) + "KB/s";
-            out.results[source.id] = probe.compactResult({
-              ...r,
-              speedBps: (out.results[source.id].speedBps + r.speedBps) / 2
-            });
+            const prev = out.results[source.id];
+            const speedBps = (prev.speedBps + r.speedBps) / 2;
+            const minBps = Math.min(prev.minBps === undefined ? speedBps : prev.minBps,
+              r.minBps === undefined ? speedBps : r.minBps);
+            const maxBps = Math.max(prev.maxBps === undefined ? speedBps : prev.maxBps,
+              r.maxBps === undefined ? speedBps : r.maxBps);
+            const tieLog = probe.sampleLog(r);
+            out.log.tiebreak[source.id] = tieLog;
+            out.results[source.id] = { status: "ok", speedBps, minBps, maxBps };
+            out.log.results[source.id] = Math.round(speedBps / 1024) + "KB/s";
+            // Keep samples in sync with results so diagnostics never disagree.
+            out.log.samples[source.id] = {
+              ...out.log.samples[source.id],
+              speedKBs: Math.round(speedBps / 1024),
+              minKBs: Math.round(minBps / 1024),
+              maxKBs: Math.round(maxBps / 1024),
+              tiebreak: tieLog
+            };
           }
         }
       }

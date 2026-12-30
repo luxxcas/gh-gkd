@@ -200,8 +200,9 @@ const svcCtx = {
   fetch: async (url, opts) => {
     if (url.includes("api.github.com/repos/luxxcas/gh-gkd/releases")) {
       return { ok: true, json: async () => [
-        { tag_name: "v0.0.1-beta2", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1-beta2", prerelease: true },
-        { tag_name: "v0.0.1-beta1", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1-beta1", prerelease: true }
+        { tag_name: "v0.0.2-beta1", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.2-beta1", prerelease: true },
+        { tag_name: "v0.0.1", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1", prerelease: false },
+        { tag_name: "v0.0.1-beta2", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1-beta2", prerelease: true }
       ] };
     }
     requests.push({ url, range: opts.headers.Range });
@@ -273,15 +274,15 @@ assert.ok(secondBatch.every((r) => r.url.includes(store.probePlan.url)));
 assert.equal(secondBatch[0].range, "bytes=" + store.probePlan.offsets[0] + "-" +
   (store.probePlan.offsets[0] + P.PROBE_RANGE_SPAN - 1));
 
-// Update check compares beta tags numerically and enforces one auto check per day.
+// Update check ignores prereleases and only offers the newest stable release.
 const upd = await core.handleMessage({ type: "CHECK_UPDATE", auto: true });
 assert.equal(upd.ok, true);
-assert.equal(upd.latest.tag, "v0.0.1-beta2");
+assert.equal(upd.latest.tag, "v0.0.1");
 const dailyAgain = await core.handleMessage({ type: "CHECK_UPDATE", auto: true });
 assert.equal(dailyAgain.cached, true);
 const manual = await core.handleMessage({ type: "CHECK_UPDATE", auto: false });
 assert.equal(manual.cached, undefined);
-assert.equal(manual.latest.tag, "v0.0.1-beta2");
+assert.equal(manual.latest.tag, "v0.0.1");
 
 // Selecting a source must persist its exact id (radio value must never be omitted).
 const chosen = "gh.mili.one";
@@ -524,5 +525,29 @@ const coldRes = await coldCtx.createGGKDCore(coldApi).handleMessage({ type: "RUN
 assert.notEqual(coldRes.aborted, true, "must not abort on four leading cold sources");
 assert.equal(coldRes.speedtest.results["s4.example.com"].status, "ok");
 assert.equal(coldRes.speedtest.results["s5.example.com"].status, "ok");
+
+// Regression: when only beta releases exist, update check must stay silent.
+const betaOnlyStore = { settings: A.defaultSettings(), speedtest: null, history: [] };
+const betaOnlyApi = {
+  storage: {
+    get: async (d) => ({ ...d, ...betaOnlyStore }),
+    set: async (v) => Object.assign(betaOnlyStore, v)
+  },
+  setBadge: async () => {}, writeClipboard: async () => true,
+  keepAlive: () => {}, getVersion: () => "0.0.1-beta18",
+  openUrl: () => {}, createMenu: () => {}
+};
+const betaOnlyCtx = {
+  GHAccel: A, performance: fakePerf, setTimeout: fastSetTimeout, clearTimeout,
+  AbortController, Uint8Array, fetch: async () => ({ ok: true, json: async () => [
+    { tag_name: "v0.0.1-beta19", html_url: "https://github.com/luxxcas/gh-gkd/releases/tag/v0.0.1-beta19", prerelease: true }
+  ] })
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), betaOnlyCtx);
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), betaOnlyCtx);
+const betaOnly = await betaOnlyCtx.createGGKDCore(betaOnlyApi)
+  .handleMessage({ type: "CHECK_UPDATE", auto: false });
+assert.equal(betaOnly.ok, true);
+assert.equal(betaOnly.latest, null, "beta tags must never trigger an update prompt");
 
 console.log("core tests passed");

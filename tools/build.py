@@ -17,7 +17,7 @@ CHROMIUM = ROOT / "chromium"
 DIST = ROOT / "dist"
 SECRETS = WORKSPACE / ".local" / "secrets" / "gh-gkd"
 SHARED = ["version.js", "common.js", "probe.js", "core.js", "content.js", "panel.js", "styles.css", "popup.html", "options.html"]
-BETA = "0.0.1-beta17"
+BETA = "0.0.1-beta18"
 BASE_VERSION = "0.0.1"
 BETA_NUMBER = int(BETA.rsplit("beta", 1)[1])
 # Monotonic numeric version: first beta uses base version, later betas append beta number.
@@ -130,8 +130,11 @@ def main():
         (CHROMIUM / "background.js").read_text(encoding="utf-8")
     DIST.mkdir(exist_ok=True)
 
+    # Only ship runtime files; repo / GitHub Pages helpers stay out of packages.
     firefox_files = [f for f in ROOT.rglob("*") if f.is_file() and
-                     not f.relative_to(ROOT).as_posix().startswith(("chromium/", "dist/", "tests/", "tools/"))]
+                     not f.relative_to(ROOT).as_posix().startswith(
+                         ("chromium/", "dist/", "tests/", "tools/")) and
+                     f.name not in (".nojekyll", "README.md")]
     xpi = DIST / f"ggkd-{BETA}-firefox.xpi"
     with zipfile.ZipFile(xpi, "w", zipfile.ZIP_DEFLATED) as z:
         for f in firefox_files:

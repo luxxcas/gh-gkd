@@ -324,7 +324,8 @@ const abortCore = abortCtx.createGGKDCore(abortApi);
 const abortRes = await abortCore.handleMessage({ type: "RUN_SPEEDTEST" });
 assert.equal(abortRes.aborted, true);
 assert.equal(Object.keys(abortRes.speedtest.results).length, A.defaultSettings().sources.length);
-assert.equal(abortCalls, P.PROBE_OUTAGE_MIN_SOURCES * 2);
+// Outage is declared only after every source has been tried (never mid-sweep).
+assert.equal(abortCalls, A.defaultSettings().sources.length * 2);
 assert.equal(abortRes.speedtest.results["github.com"].error, "网络不可用");
 
 // Regression: in speed-sort mode a global test must freeze the CURRENT displayed
@@ -487,5 +488,41 @@ const burstRes = await burstCore.handleMessage({ type: "RUN_SPEEDTEST" });
 assert.equal(burstRes.speedtest.results["z.example.com"].status, "ok");
 assert.ok(burstRes.speedtest.results["z.example.com"].speedBps > 3000 * 1024,
   "high-speed cache-hit bin must not be trimmed away");
+
+// Regression: four cold-starting sources at the front must NOT trigger a
+// false network outage and skip healthy sources further down the list.
+const coldStore = {
+  settings: {
+    ...A.defaultSettings(),
+    sources: Array.from({ length: 6 }, (_, i) => ({
+      id: `s${i}.example.com`, prefix: `https://s${i}.example.com/`, note: "", builtin: false
+    }))
+  },
+  speedtest: null,
+  history: []
+};
+const coldApi = {
+  storage: {
+    get: async (d) => ({ ...d, ...coldStore }),
+    set: async (v) => Object.assign(coldStore, v)
+  },
+  setBadge: async () => {}, writeClipboard: async () => true,
+  keepAlive: () => {}, getVersion: () => "0.0.1-beta18", openUrl: () => {}, createMenu: () => {}
+};
+const coldCtx = {
+  GHAccel: A, performance: fakePerf, setTimeout: fastSetTimeout,
+  clearTimeout, AbortController, Uint8Array,
+  fetch: async (url) => {
+    const n = Number(url.match(/s(\d)\.example\.com/)[1]);
+    if (n < 4) throw new Error("connect failed");
+    return { status: 206, ok: true, body: { getReader: fastReader } };
+  }
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, "probe.js"), "utf8"), coldCtx);
+vm.runInNewContext(fs.readFileSync(path.join(root, "core.js"), "utf8"), coldCtx);
+const coldRes = await coldCtx.createGGKDCore(coldApi).handleMessage({ type: "RUN_SPEEDTEST" });
+assert.notEqual(coldRes.aborted, true, "must not abort on four leading cold sources");
+assert.equal(coldRes.speedtest.results["s4.example.com"].status, "ok");
+assert.equal(coldRes.speedtest.results["s5.example.com"].status, "ok");
 
 console.log("core tests passed");

@@ -347,7 +347,7 @@ var GGKDProbe = (() => {
         onProgress ? onProgress({ source, index, total, phase, results: provisional() }) : undefined;
       await report(null, 0, sources.length, "start");
 
-      outer: for (const pass of passes) {
+      for (const pass of passes) {
         const active = pass.roundIndex === 0 ? pass.sources : pass.sources.filter((s) =>
           !errorBySource[s.id] || (roundBySource[s.id] || []).some((x) => x.status === "ok"));
         for (let i = 0; i < active.length; i++) {
@@ -364,13 +364,17 @@ var GGKDProbe = (() => {
             errorBySource[source.id] = r;
             zeroByteFails = r.ttfbMs == null ? zeroByteFails + 1 : 0;
           }
-          if (zeroByteFails >= PROBE_OUTAGE_MIN_SOURCES && pass.roundIndex === 0) {
-            outage = true;
-            log.aborted = "outage";
-            break outer;
-          }
           if (i + 1 < active.length) await sleep(PROBE_INTER_SOURCE_PAUSE_MS);
         }
+      }
+      // Only declare a systemic outage AFTER every source had its chance and
+      // none delivered a single byte. Mid-sweep early stop could kill healthy
+      // sources sitting behind several cold-starting proxies.
+      const anySuccess = sources.some((s) =>
+        (roundBySource[s.id] || []).some((x) => x.status === "ok"));
+      if (!anySuccess && zeroByteFails >= PROBE_OUTAGE_MIN_SOURCES) {
+        outage = true;
+        log.aborted = "outage";
       }
 
       if (!outage) {

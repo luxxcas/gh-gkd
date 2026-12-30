@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/preview.png" width="360" alt="GGKD 插件界面">
+  <img src="docs/preview.png" width="480" alt="GGKD 插件界面">
 
   # GGKD · GitHub 下载加速
 
